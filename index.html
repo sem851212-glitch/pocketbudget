@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" id="meta-theme-color" content="#F8FAFC" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="포켓버짓" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta
+      name="description"
+      content="영수증·결제 문자 자동 인식과 한 달·일주일·하루 생활비 예산 및 개인 클라우드 백업을 지원하는 스마트 가계부"
+    />
+    <title>포켓버짓 · 스마트 생활비 가계부</title>
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="stylesheet" href="./fonts/pretendard.css" />
+    <script type="module" crossorigin src="./assets/index-D7ErhQre.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DtLa80yX.css">
+  </head>
+  <body class="antialiased selection:bg-blue-100 selection:text-blue-900">
+    <div id="root"></div>
+    <script>
+      // 오프라인 저장이 끝나면 한 번만 알려줍니다.
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.ready.then(function () {
+          try {
+            if (localStorage.getItem('__pb_offline_ready')) return;
+            localStorage.setItem('__pb_offline_ready', '1');
+          } catch (e) { return; }
+          var t = document.createElement('div');
+          t.setAttribute('role', 'status');
+          t.textContent = '✓ 오프라인 준비 완료 · 이제 인터넷 없이도 열려요';
+          t.style.cssText = 'position:fixed;left:16px;right:16px;top:calc(env(safe-area-inset-top) + 12px);z-index:99999;margin:auto;max-width:360px;padding:14px 16px;border-radius:16px;background:#0F172A;color:#fff;font-size:14px;font-weight:600;text-align:center;pointer-events:none';
+          document.body.appendChild(t);
+          setTimeout(function () { t.remove(); }, 6000);
+        });
+      }
+    </script>
+  </body>
+</html>
