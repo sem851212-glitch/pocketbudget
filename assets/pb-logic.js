@@ -93,7 +93,7 @@ export function categorize(merchant, text, type, cats, isCancel) {
   const usable = cats.filter((c) => c.kind === type || c.kind === 'both'), names = usable.map((c) => c.name);
   const pick = (part) => names.find((n) => n === part) || names.find((n) => n.includes(part));
   if (type === 'income') {
-    if (isCancel || /환불|페이백|캐시백/.test(text)) return pick('환불') || names[0] || '환불·페이백';
+    if (isCancel || /환불|페이백|캐시백/.test(text)) return names.find(isRefund) || names[0] || '환불·페이백';
     const past = lastSame(merchant, type);
     if (past && names.includes(past.category)) return past.category;
     if (/당근|중고|정산|부수입|이자|배당/.test(text)) return pick('부수입') || names[0] || '부수입';
@@ -200,7 +200,7 @@ const label = (e) => `${+e.date.slice(5, 7)}월 ${+e.date.slice(8)}일 · ${e.me
 
 /** 환불·취소에 대응하는 원래 지출: 같은 금액·같은 상호, 취소일 이전 92일 안 */
 export function findCancelled(entry, list = history) {
-  if (entry.type !== 'income' || !/환불|취소/.test(`${entry.category} ${(entry.tags || []).join(' ')}`)) return null;
+  if (entry.type !== 'income' || !(isRefund(entry.category) || /환불|취소/.test((entry.tags || []).join(' ')))) return null;
   const a = norm(entry.merchant), [y, m, d] = entry.date.split('-').map(Number), from = key(new Date(y, m - 1, d - 92));
   if (!a) return null;
   return list.filter((e) => isReal(e) && e.type !== 'income' && e.amount === entry.amount && e.date <= entry.date && e.date >= from)
@@ -251,10 +251,79 @@ export function skipMonth(keys, today) {
 
 // ---------------------------------------------------------------- 예산에 더할 수입
 export const policy = (p) => (p === 'separate' || p === 'refund_only' ? p : 'add_to_budget');
+let refundName = '';
+export function setCategories(cats) { refundName = cats.find((c) => c.id === 'cat-refund')?.name || ''; }
+/** 환불 분류의 이름을 바꿔도 계속 환불로 봅니다. */
+const isRefund = (name) => name === refundName || /환불|페이백|취소/.test(name);
 /** 예산에 더해지는 금액: 모두 / 환불만 / 없음 */
 export function budgetIncome(items, p) {
   if (p === 'separate') return 0;
-  return items.filter((e) => e.type === 'income' && (p !== 'refund_only' || /환불|페이백|취소/.test(e.category))).reduce((a, e) => a + e.amount, 0);
+  return items.filter((e) => e.type === 'income' && (p !== 'refund_only' || isRefund(e.category))).reduce((a, e) => a + e.amount, 0);
+}
+
+// ---------------------------------------------------------------- 분류 관리
+/** 분류 목록이 바뀔 때 기록과 한도가 함께 따라가게 합니다. 이름 변경은 옮기고, 삭제된 분류는 한도만 지웁니다. */
+export function followCategories(before, after, expenses, budgets) {
+  const now = new Map(after.map((c) => [c.id, c.name])), kept = new Set(now.values()), moved = new Map(), gone = [];
+  for (const c of before) {
+    if (!now.has(c.id)) { if (!kept.has(c.name)) gone.push(c.name); } else if (now.get(c.id) !== c.name) moved.set(c.name, now.get(c.id));
+  }
+  if (!moved.size && !gone.length) return { expenses, budgets };
+  const limits = {};
+  for (const [k, v] of Object.entries(budgets.categoryLimits || {})) if (!gone.includes(k)) limits[moved.get(k) || k] = v;
+  return {
+    expenses: moved.size ? expenses.map((e) => (moved.has(e.category) ? { ...e, category: moved.get(e.category) } : e)) : expenses,
+    budgets: { ...budgets, categoryLimits: limits },
+  };
+}
+const used = (n) => (n ? `\n\n이미 저장한 기록 ${n}건은 지워지지 않고 그대로 남아요.` : '');
+export const askDeleteCategory = (name, list, ask) => ask(`'${name}' 분류를 삭제할까요?${used(list.filter((e) => e.category === name).length)}`);
+export const askDeletePayment = (name, list, ask) => ask(`'${name}' 결제 수단을 삭제할까요?${used(list.filter((e) => e.paymentMethod === name).length)}`);
+/** 새 기록의 기본 결제 수단: 마지막에 저장한 지출에 쓴 것 */
+export function lastPayment(methods) {
+  const e = [...history].filter((v) => isReal(v) && v.type !== 'income').sort((a, b) => b.createdAt - a.createdAt)[0];
+  return e && methods.some((m) => m.name === e.paymentMethod) ? e.paymentMethod : '';
+}
+/** 수입 화면의 빠른 버튼이 가리키는 분류. 이름을 바꿨거나 지웠어도 실제로 있는 분류를 고릅니다. */
+export function incomeCategory(cats, name) {
+  const id = { '용돈·급여': 'cat-allowance', 부수입: 'cat-side', '환불·페이백': 'cat-refund' }[name];
+  const c = cats.find((v) => v.id === id) || cats.find((v) => v.name === name) || cats.find((v) => v.kind === 'income') || cats.find((v) => v.kind === 'both');
+  return c ? c.name : name;
+}
+export const dayLabel = (k) => { const [y, m, d] = k.split('-').map(Number); return `${y}.${m}.${d} (${'일월화수목금토'[new Date(y, m - 1, d).getDay()]})`; };
+
+// ---------------------------------------------------------------- 지출 분석
+const span = (d, start) => {
+  const back = d.getDate() < start ? 1 : 0, a = new Date(d.getFullYear(), d.getMonth() - back, start);
+  return [a, new Date(a.getFullYear(), a.getMonth() + 1, start - 1)];
+};
+const total = (l) => l.reduce((a, e) => a + e.amount, 0);
+const group = (l, f) => {
+  const m = new Map();
+  for (const e of l) { const k = f(e) || '미지정', v = m.get(k) || { name: k, sum: 0, count: 0 }; v.sum += e.amount; v.count++; m.set(k, v); }
+  return [...m.values()].sort((a, b) => b.sum - a.sum);
+};
+/** which 0=이번 달(오늘까지, 지난달 같은 일수와 비교), 1=지난달(한 달 전체끼리 비교) */
+export function analyze(list, today, startDay, which) {
+  const start = Math.min(28, Math.max(1, startDay || 1));
+  let [a, b] = span(today, start);
+  if (which) [a, b] = span(new Date(a.getFullYear(), a.getMonth(), a.getDate() - 1), start);
+  const [pa, pb] = span(new Date(a.getFullYear(), a.getMonth(), a.getDate() - 1), start);
+  const end = which ? b : new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const days = Math.round((end - a) / 864e5);
+  let pe = which ? pb : new Date(pa.getFullYear(), pa.getMonth(), pa.getDate() + days);
+  if (pe > pb) pe = pb;
+  const cut = (x, y) => list.filter((e) => e.date >= key(x) && e.date <= key(y));
+  const all = cut(a, end), out = all.filter((e) => e.type !== 'income'), prev = cut(pa, pe).filter((e) => e.type !== 'income');
+  const was = new Map(group(prev, (e) => e.category).map((v) => [v.name, v.sum])), is = new Map(group(out, (e) => e.category).map((v) => [v.name, v.sum]));
+  const changes = [...new Set([...was.keys(), ...is.keys()])].map((name) => ({ name, diff: (is.get(name) || 0) - (was.get(name) || 0) }))
+    .filter((v) => v.diff).sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff)).slice(0, 3);
+  const md = (d) => `${d.getMonth() + 1}.${d.getDate()}`;
+  return {
+    range: `${md(a)}~${md(end)}`, prevRange: `${md(pa)}~${md(pe)}`, spent: total(out), prevSpent: total(prev), hasPrev: prev.length > 0,
+    income: total(all.filter((e) => e.type === 'income')), perDay: Math.round(total(out) / (days + 1)), changes,
+    payments: group(out, (e) => e.paymentMethod), shops: group(out, (e) => e.merchant).slice(0, 5),
+  };
 }
 
 // ---------------------------------------------------------------- 입력 방식 기억
@@ -310,5 +379,22 @@ export function ui(z, x) {
           z.jsx('span', { className: `block num-tabular ${on ? '' : 'text-emerald-600'}`, style: { fontSize: 9, lineHeight: '12px' }, children: v[1] ? `+${short(v[1])}` : '\u00a0' }, 'i'));
       }) }, 'g'));
   };
-  return { Frequent, MonthlyToggle, MonthlyCard, Calendar };
+
+  const Stats = ({ list, today, startDay }) => {
+    const [which, setWhich] = x.useState(0), a = analyze(list, today, startDay, which), diff = a.spent - a.prevSpent;
+    const row = (k, l, v, c = '') => h('div', { key: k, className: 'flex items-center justify-between gap-2 text-xs' },
+      z.jsx('span', { className: 'truncate theme-text-secondary', children: l }, 'l'), z.jsx('span', { className: `font-bold num-tabular shrink-0 ${c || 'theme-text-primary'}`, children: v }, 'v'));
+    const box = (k, t, c) => h('div', { key: k, className: 'pt-3 border-t border-[var(--card-border)] space-y-2' }, z.jsx('p', { className: 'text-xs font-bold theme-text-primary', children: t }, 't'), ...c);
+    return h('section', { id: 'stats-card', className: 'rounded-3xl theme-card p-5 shadow-sm space-y-3' },
+      z.jsx('div', { className: 'grid grid-cols-2 gap-1 p-1 theme-muted rounded-2xl', children: ['이번 달', '지난달'].map((t, i) => z.jsx('button', { id: `stats-${i}`, type: 'button', 'aria-pressed': which === i, onClick: () => setWhich(i), className: `py-2 rounded-xl text-xs font-bold ${which === i ? 'theme-card theme-text-primary shadow-sm' : 'theme-text-muted'}`, children: t }, i)) }, 'g'),
+      h('div', { key: 's' },
+        z.jsx('p', { className: 'text-[11px] theme-text-muted', children: `쓴 돈 · ${a.range}` }, 'r'),
+        z.jsx('p', { id: 'stats-spent', className: 'text-lg font-extrabold theme-text-primary num-tabular', children: won(a.spent) }, 'v'),
+        z.jsx('p', { id: 'stats-diff', className: `text-xs font-bold ${!a.hasPrev || !diff ? 'theme-text-muted' : diff > 0 ? 'text-rose-500' : 'text-emerald-600'}`, children: !a.hasPrev ? '비교할 이전 달 기록이 아직 없어요' : !diff ? `${a.prevRange}과 똑같이 썼어요` : `${a.prevRange}보다 ${won(Math.abs(diff))} ${diff > 0 ? '더' : '덜'} 썼어요` }, 'd')),
+      h('div', { key: 'n', className: 'space-y-2' }, row('p', '하루 평균 지출', won(a.perDay)), row('i', '들어온 돈', won(a.income))),
+      a.hasPrev && a.changes.length > 0 && box('c', '가장 많이 달라진 분류', a.changes.map((c) => row(c.name, c.name, `${c.diff > 0 ? '+' : '-'}${won(Math.abs(c.diff))}`, c.diff > 0 ? 'text-rose-500' : 'text-emerald-600'))),
+      a.payments.length > 0 && box('m', '결제 수단별', a.payments.map((v) => row(v.name, `${v.name} · ${v.count}건`, won(v.sum)))),
+      a.shops.length > 0 && box('t', '많이 쓴 곳', a.shops.map((v) => row(v.name, `${v.name} · ${v.count}건`, won(v.sum)))));
+  };
+  return { Frequent, MonthlyToggle, MonthlyCard, Calendar, Stats };
 }
