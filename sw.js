@@ -1,9 +1,10 @@
-const CACHE_NAME = 'pocketbudget-pwa-v6-form';
+const CACHE_NAME = 'pocketbudget-pwa-v7-accuracy';
 const FILES = [
   "./",
   "./manifest.webmanifest",
   "./favicon.svg",
   "./assets/index-D7ErhQre.js",
+  "./assets/pb-logic.js",
   "./assets/index-DtLa80yX.css",
   "./assets/src-Dm_TZno2.js",
   "./assets/web-B6Kv2RN2.js",
