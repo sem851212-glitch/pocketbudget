@@ -32,10 +32,6 @@
       try { new RegExp('(?<=a)b'); } catch (e) {
         document.getElementById('root').innerHTML = '<p style="padding:80px 24px;font-size:16px;line-height:1.7;text-align:center">이 기기에서는 포켓버짓을 열 수 없어요.<br>아이폰은 iOS 16.4 이상이 필요해요.<br>설정 → 일반 → 소프트웨어 업데이트를 확인해 주세요.</p>';
       }
-      // 아이폰: 자판을 내린 뒤 화면이 밀려 올라간 채로 남지 않게 제자리로 돌립니다.
-      document.addEventListener('focusout', function () {
-        setTimeout(function () { var a = document.activeElement; if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) window.scrollTo(0, 0); }, 80);
-      });
       // 새 버전을 받으면 한 번 눌러 적용할 수 있게 알려줍니다. (입력 중일 수 있어 저절로 새로고침하지 않습니다.)
       if ('serviceWorker' in navigator) {
         var hadOld = !!navigator.serviceWorker.controller, lastCheck = Date.now();

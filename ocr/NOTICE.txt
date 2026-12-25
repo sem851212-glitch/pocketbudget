@@ -1,0 +1,12 @@
+영수증 글자 인식에 쓰인 공개 소프트웨어
+
+1. det.bin, rec.bin, dict.txt
+   PP-OCRv6 small text detection / korean PP-OCRv5 mobile text recognition
+   models of PaddleOCR (https://github.com/PaddlePaddle/PaddleOCR), Copyright (c) PaddlePaddle Authors,
+   in the ONNX conversion published by the RapidOCR project (https://github.com/RapidAI/RapidOCR), Copyright RapidAI.
+   Licensed under the Apache License, Version 2.0 (LICENSE-paddleocr.txt).
+   Changes: weights stored as 16-bit floats, files compressed with gzip, character list saved as dict.txt.
+
+2. ort.js, ort.bin
+   ONNX Runtime Web 1.31.1 (https://github.com/microsoft/onnxruntime), Copyright (c) Microsoft Corporation.
+   Licensed under the MIT License (LICENSE-onnxruntime.txt). Changes: ort.bin is the gzip-compressed wasm file.

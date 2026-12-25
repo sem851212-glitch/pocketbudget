@@ -1,25 +1,25 @@
-const CACHE_NAME = 'pocketbudget-pwa-v13-careful';
+const CACHE_NAME = 'pocketbudget-pwa-v14-classic';
 const FILES = [
   "./",
   "./manifest.webmanifest",
   "./favicon.svg",
   "./assets/index-D7ErhQre.js",
   "./assets/pb-logic.js",
-  "./assets/pb-views.js",
   "./assets/index-DtLa80yX.css",
   "./assets/pb.css",
-  "./assets/src-Dm_TZno2.js",
+  "./assets/pb-receipt.js",
   "./assets/web-B6Kv2RN2.js",
   "./icons/apple-touch-icon.png",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./fonts/PretendardVariable.woff2",
   "./fonts/pretendard.css",
-  "./ocr/eng.traineddata.gz",
-  "./ocr/kor.traineddata.gz",
-  "./ocr/tesseract-core-relaxedsimd-lstm.wasm.js",
-  "./ocr/tesseract-core-simd-lstm.wasm.js",
-  "./ocr/worker.min.js"
+  "./ocr/reader.js",
+  "./ocr/ort.js",
+  "./ocr/ort.bin",
+  "./ocr/det.bin",
+  "./ocr/rec.bin",
+  "./ocr/dict.txt"
 ];
 
 // 모든 파일을 받아야만 설치 완료로 처리합니다. (하나라도 실패하면 다음 실행 때 재시도)
