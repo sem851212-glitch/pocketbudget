@@ -14,6 +14,14 @@ const byNew = (a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.
 export const oneEmoji = (v) => { const t = v.trim(), l = typeof Intl.Segmenter === 'function' ? [...new Intl.Segmenter('ko').segment(t)].map((g) => g.segment) : [...t]; return l[l.length - 1] || ''; };
 const sums = (l) => l.reduce((a, e) => { a[e.type === 'income' ? 1 : 0] += e.amount; return a; }, [0, 0]);
 const cx = (...a) => a.filter(Boolean).join(' ');
+/** 긴 금액은 잘리지 않게 글자를 조금 줄입니다. max = 보통 크기로 들어가는 글자 폭 */
+const widthOf = (t) => { let w = 0; for (const c of t) w += /[,.\-+ ]/.test(c) ? 0.45 : /[₩가-힣]/.test(c) ? 1.4 : 1; return w; };
+/** 목록 위 합계 한 줄. 길면 만 원 단위로 줄입니다(정확한 합계는 위 요약과 분석에 있음). */
+const flow = (out, inc) => {
+  const line = (a, b) => `지출 ${a(out)}${inc ? ` · 수입 +${b(inc)}` : ''}`, max = window.innerWidth < 350 ? 17 : 22;
+  return [line(won, won), line(won, tiny)].find((t) => widthOf(t) <= max) || line(tiny, tiny);
+};
+const squeeze = (t, max) => { const w = widthOf(t); max *= window.innerWidth < 350 ? 0.9 : 1; return w > max ? { '--k': Math.max(0.55, max / w).toFixed(3) } : undefined; };
 
 /** 보고 있는 달. 0이면 오늘, 아니면 그 달의 하루 */
 export const monthAt = (today, offset) => (offset ? new Date(today.getFullYear(), today.getMonth() + offset, Math.min(today.getDate(), 28)) : today);
@@ -36,9 +44,9 @@ export function catCells(cats, breakdown) {
 }
 /** 내역 찾기: 기간(all | 2026 | 2026-12), 분류, 태그, 검색어 */
 export function search(list, { span = 'all', cat = '', tag = '', text = '' }) {
-  const t = text.trim().toLowerCase(), g = t.replace(/^#+/, '');
+  const t = text.trim().toLowerCase(), g = t.replace(/^#+/, ''), won = /^[₩\d,.\s]+원?$/.test(t) ? t.replace(/\D/g, '') : '';
   return list.filter((e) => (span === 'all' || e.date.startsWith(`${span}-`)) && (!cat || e.category === cat) && (!tag || (e.tags || []).includes(tag))
-    && (!t || [e.merchant, e.category, e.paymentMethod, e.memo].some((v) => (v || '').toLowerCase().includes(t)) || (g && (e.tags || []).some((v) => v.toLowerCase().includes(g))))).sort(byNew);
+    && (!t || [e.merchant, e.category, e.paymentMethod, e.memo].some((v) => (v || '').toLowerCase().includes(t)) || (won && String(e.amount).includes(won)) || (g && (e.tags || []).some((v) => v.toLowerCase().includes(g))))).sort(byNew);
 }
 export function yearOf(list, year) {
   const m = Array.from({ length: 12 }, () => [0, 0]);
@@ -52,6 +60,23 @@ const roomy = () => typeof matchMedia === 'function' && matchMedia('(min-height:
 const HELP = [['＋', '기록하기', '금액과 쓴 곳만 적으면 분류는 알아서 골라 드려요. 틀리면 눌러서 바꾸세요.'], ['💬', '문자·영수증', '결제 문자를 복사해 붙여넣거나 영수증 사진을 올리면 칸이 채워져요. 금액은 꼭 확인하세요.'],
   ['✏️', '고치기·지우기', '목록에서 기록을 누르면 고치거나 지울 수 있어요.'], ['📅', '지난 기록', '달력의 날짜를 누르면 그날 기록이 나오고, 그 날짜로 바로 적을 수 있어요. 오래된 기록은 🔍 찾기로 찾아요.'],
   ['🎯', '예산', '한 달 예산만 넣으면 일주일·하루 예산을 계산해 드려요.'], ['🔁', '매달 반복', '월세·구독료에 켜 두면, 날짜가 됐을 때 첫 화면에서 알려 드려요.'], ['☁️', '백업', '기록은 이 휴대폰에만 있어요. 한 달에 한 번은 백업 파일을 저장해 주세요.']];
+
+/** 창이 막 열리거나 닫힌 순간 같은 자리를 한 번 더 누른 것(급하게 두 번 누름)은 무시합니다. */
+let moved = 0, tap = null;
+const windowMoved = () => { moved = Date.now(); };
+if (typeof document !== 'undefined') document.addEventListener('click', (e) => {
+  if (!e.isTrusted || (!e.clientX && !e.clientY)) return;
+  const n = Date.now();
+  if (tap && n - tap.t < 400 && moved >= tap.t && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 30) { e.stopPropagation(); e.preventDefault(); return; }
+  tap = { x: e.clientX, y: e.clientY, t: n };
+}, true);
+if (typeof document !== 'undefined') document.addEventListener('input', () => { tap = null; }, true);
+/** 사파리 탭을 두 개 열어 둔 경우: 다른 탭에서 기록이 바뀌었으면 이 탭으로 돌아왔을 때 다시 읽습니다(적는 중이면 그대로 둠). */
+if (typeof document !== 'undefined') {
+  let stale = false;
+  window.addEventListener('storage', (e) => { if (/_(expenses|budgets|categories|payment_methods)_v1$/.test(e.key || '')) stale = true; });
+  document.addEventListener('visibilitychange', () => { if (stale && document.visibilityState === 'visible' && !document.querySelector('[role=dialog]')) location.reload(); });
+}
 
 export function views(x, d) {
   const h = x.createElement, { useState, useMemo, useEffect, useRef, useLayoutEffect } = x;
@@ -76,12 +101,13 @@ export function views(x, d) {
     h('button', { type: 'button', className: 'pb-sq', disabled: p.i === p.count - 1, onClick: () => p.go(1), 'aria-label': `다음 ${what}` }, '›')));
   const Bar = ({ pct, over, color }) => h('span', { className: 'pb-bar' }, h('i', { style: { width: `${Math.min(100, Math.max(0, pct))}%`, background: over ? '#f43f5e' : pct >= 80 && !color ? '#f59e0b' : color || 'var(--accent)' } }));
   const Seg = ({ items, value, onPick, label }) => h('div', { className: 'pb-seg', role: 'group', 'aria-label': label }, items.map(([id, text, dom]) => h('button', { key: id, id: dom, type: 'button', 'aria-pressed': value === id, className: value === id ? 'on' : '', onClick: () => onPick(id) }, text)));
-  const Sheet = ({ title, id, closeId, onClose, extra, full, children }) => h('div', { className: 'fixed inset-0 pb-dim', role: 'dialog', 'aria-modal': true, 'aria-labelledby': id },
+  const useMoved = () => useLayoutEffect(() => { windowMoved(); return windowMoved; }, []);
+  const Sheet = ({ title, id, closeId, onClose, extra, full, children }) => useMoved() || h('div', { className: 'fixed inset-0 pb-dim', role: 'dialog', 'aria-modal': true, 'aria-labelledby': id },
     h('div', { className: cx('pb-sheet theme-card', full && 'full') },
       h('div', { className: 'pb-sheet-head' }, h('h2', { id }, title), extra, h('button', { id: closeId, type: 'button', className: 'pb-sq', onClick: onClose, 'aria-label': '닫기' }, '✕')),
       h('div', { className: 'pb-sheet-body' }, children)));
   /** 화면이 좁을 때 쓰는 작은 팝업. 바깥을 눌러도 닫힙니다. */
-  const Pop = ({ title, id, closeId, onClose, children }) => h('div', { className: 'fixed inset-0 pb-dim mid', role: 'dialog', 'aria-modal': true, 'aria-labelledby': id, onClick: (e) => { if (e.target === e.currentTarget) onClose(); } },
+  const Pop = ({ title, id, closeId, onClose, children }) => useMoved() || h('div', { className: 'fixed inset-0 pb-dim mid', role: 'dialog', 'aria-modal': true, 'aria-labelledby': id, onClick: (e) => { if (e.target === e.currentTarget) onClose(); } },
     h('div', { className: 'pb-sheet pb-pop theme-card' },
       h('div', { className: 'pb-sheet-head' }, h('h2', { id }, title), h('button', { id: closeId, type: 'button', className: 'pb-sq', onClick: onClose, 'aria-label': '닫기' }, '✕')),
       h('div', { className: 'pb-sheet-body' }, children)));
@@ -109,7 +135,7 @@ export function views(x, d) {
     h('strong', { className: cx('num-tabular', e.type === 'income' && 'pb-in') }, `${e.type === 'income' ? '+' : ''}${won(e.amount)}`));
 
   // ------------------------------------------------------------ 달력
-  const Calendar = ({ items, at, todayKey, selected, onSelect, cell }) => {
+  const Calendar = ({ items, at, todayKey, selected, onSelect, cell, week }) => {
     const m = new Map();
     for (const e of items) { const v = m.get(e.date) || [0, 0]; v[e.type === 'income' ? 1 : 0] += e.amount; m.set(e.date, v); }
     const y = at.getFullYear(), mo = at.getMonth(), lead = new Date(y, mo, 1).getDay(), n = new Date(y, mo + 1, 0).getDate();
@@ -118,14 +144,18 @@ export function views(x, d) {
       Array.from({ length: lead }, (_, i) => h('span', { key: `e${i}` })),
       Array.from({ length: n }, (_, i) => {
         const k = keyOf(new Date(y, mo, i + 1)), v = m.get(k) || [0, 0], on = selected === k;
-        return h('button', { key: k, id: `cal-${k}`, type: 'button', 'aria-pressed': on, style: { height: cell }, className: cx('pb-day num-tabular', on ? 'on' : k === todayKey && 'today'), onClick: () => onSelect(on ? null : k), 'aria-label': `${mo + 1}월 ${i + 1}일 지출 ${won(v[0])}${v[1] ? ` 수입 ${won(v[1])}` : ''}` },
+        return h('button', { key: k, id: `cal-${k}`, type: 'button', 'aria-pressed': on, style: { height: cell }, className: cx('pb-day num-tabular', on ? 'on' : k === todayKey ? 'today' : week && k >= week[0] && k <= week[1] && 'week'), onClick: () => onSelect(on ? null : k), 'aria-label': `${mo + 1}월 ${i + 1}일 지출 ${won(v[0])}${v[1] ? ` 수입 ${won(v[1])}` : ''}` },
           h('b', null, i + 1), cell >= 25 ? v[0] > 0 && h('i', null, tiny(v[0])) : v[0] > 0 && h('em', { className: 'pb-dot out' }), v[1] > 0 && cell >= (v[0] ? 38 : 25) ? h('i', { className: 'pb-in' }, `+${tiny(v[1])}`) : v[1] > 0 && h('em', { className: 'pb-dot' }));
       }));
   };
 
   // ------------------------------------------------------------ 매달 반복 알림 / 조언 한 줄
-  const Notice = ({ list, today, onAdd, tip, persona, onTip }) => {
+  const Notice = ({ list, today, onAdd, tip, persona, onTip, install }) => {
     const [skips, setSkips] = useState(PB.readSkips), due = useMemo(() => PB.dueMonthly(list, today, skips), [list, today, skips]);
+    // 아이폰 사파리에 적은 기록은 홈 화면에 설치한 앱으로 넘어가지 않습니다. 기록을 시작하기 전에 알려 줍니다.
+    if (!due.length && install) return h('div', { id: 'install-first', className: 'pb-tip' }, h('span', null, '📲'),
+      h('span', { className: 'pb-tip-text' }, PB.inApp() ? '여기서는 설치할 수 없어요. 공유 버튼이나 메뉴에서 Safari로 열어 주세요.' : list.length ? '사파리에서만 쓰면 기록이 지워질 수 있어요. 백업한 뒤 설치해 주세요.' : '먼저 설치하세요. 여기 적은 기록은 설치한 앱으로 넘어가지 않아요.'),
+      h('button', { id: 'btn-install-first', type: 'button', className: 'pb-btn main', onClick: install }, '설치 방법'));
     if (!due.length) return h('button', { id: 'btn-go-detailed-consulting', type: 'button', className: 'pb-tip', onClick: onTip }, h('span', null, persona.emoji), h('span', { id: 'ai-briefing-text', className: 'pb-tip-text' }, tip), h('b', null, '조언 ›'));
     const lines = due.map((v) => `${+v.entry.date.slice(5, 7)}/${+v.entry.date.slice(8)} ${v.entry.merchant} ${v.entry.type === 'income' ? '+' : ''}${won(v.entry.amount)}`);
     return h('div', { id: 'monthly-card', className: 'pb-tip' }, h('span', null, '🔁'),
@@ -147,9 +177,13 @@ export function views(x, d) {
       else if (was.length === E.length + 1 && E.every((e) => old.has(e.id))) setToast('지웠어요');
     }, [E]);
     useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(''), 2600); return () => clearTimeout(t); }, [toast]);
-    const S = useMemo(() => ({ month: d.sum(E, B, 'month', at, C), week: d.sum(E, B, 'week', today, C), day: d.sum(E, B, 'day', today, C) }), [E, B, C, todayKey, offset]);
-    const tip = useMemo(() => d.tip(E, B, today, p.settings.persona, p.settings.customPersonaPrompt, C), [E, B, C, todayKey, p.settings]);
-    const u = S[period], none = d.noBudget(B), persona = d.personas.find((v) => v.id === p.settings.persona) || d.personas[0];
+    const MB = offset ? PB.budgetFor(B, keyOf(at).slice(0, 7)) : B;
+    const S = useMemo(() => ({ month: d.sum(E, MB, 'month', at, C), week: d.sum(E, B, 'week', today, C), day: d.sum(E, B, 'day', today, C) }), [E, B, C, todayKey, offset]);
+    const tip = useMemo(() => {
+      const m = d.sum(E, B, 'month', today, C), over = m.categoryBreakdown.map((c) => [c.category, c.amount - (B.categoryLimits?.[c.category] || Infinity)]).filter((v) => v[1] > 0).sort((a, b) => b[1] - a[1]);
+      return over.length && (d.noBudget(B) || !m.isOverBudget) ? `'${over[0][0]}'에 정한 한도를 ${won(over[0][1])} 넘었어요${over.length > 1 ? ` (외 ${over.length - 1}개 분류)` : ''}. 이번 달은 이 분류를 조금 쉬어 가세요.` : d.tip(E, B, today, p.settings.persona, p.settings.customPersonaPrompt, C);
+    }, [E, B, C, todayKey, p.settings]);
+    const u = S[period], none = d.noBudget(offset ? MB : B), persona = d.personas.find((v) => v.id === p.settings.persona) || d.personas[0];
     const goMonth = (n) => { p.setOffset(n); p.setPeriod('month'); setDay(null); };
     const pick = (k) => { if (k !== 'month' && offset) p.setOffset(0); p.setPeriod(k); setDay(null); };
     const last = keyOf(new Date(at.getFullYear(), at.getMonth() + 1, 0)), canNext = offset < 0 || E.some((e) => e.date > last);
@@ -160,22 +194,22 @@ export function views(x, d) {
     const names = { month: offset ? `${at.getMonth() + 1}월` : '이번 달', week: '이번 주', day: '오늘' };
     const title = [names[period], cat].filter(Boolean).join(' · ');
     const card = (k) => {
-      const v = S[k];
+      const v = S[k], none = d.noBudget(k === 'month' ? MB : B), money = PB.brief(none ? v.spent : v.remaining);
       return h('button', { key: k, id: `tab-period-${k}`, type: 'button', 'aria-pressed': period === k, className: cx('pb-card', period === k && 'on', v.isOverBudget && 'over'), onClick: () => pick(k) },
         h('small', null, `${names[k]} ${none ? '쓴 돈' : v.isOverBudget ? '초과' : '남은 돈'}`),
-        h('b', { id: `mini-remaining-${k}`, className: 'num-tabular' }, PB.brief(none ? v.spent : v.remaining)),
+        h('b', { id: `mini-remaining-${k}`, className: 'num-tabular', style: squeeze(money, 8.2) }, money),
         h(Bar, { pct: v.usagePercent, over: v.isOverBudget }),
         h('small', { className: 'num-tabular' }, none ? '예산 없음' : `${tiny(v.spent)} / ${tiny(v.targetBudget)}`));
     };
     const advice = none ? null : offset ? (u.isOverBudget ? `예산보다 ${won(u.overAmount)} 더 썼어요` : `${won(u.remaining)} 남겼어요`) + ` · 기록 ${u.items.length}건`
-      : u.isOverBudget ? `예산보다 ${won(u.overAmount)} 더 썼어요` : period === 'day' ? '오늘 예산 안에서 쓰고 있어요' : `${names[period]} 남은 ${u.remainingDays}일, 하루 ${won(u.recommendedDaily)}씩 쓰면 돼요`;
+      : u.isOverBudget ? `예산보다 ${won(u.overAmount)} 더 썼어요` : period === 'day' ? '오늘 예산 안에서 쓰고 있어요' : `남은 돈을 ${u.remainingDays}일로 나누면 하루 ${won(u.recommendedDaily)}`;
     const nav = (id, icon, text, on, badge) => h('button', { key: id, id, type: 'button', onClick: on }, h('span', null, icon, badge ? h('em', null, badge) : null), text);
     const seg = h(Seg, { label: '달력과 내역 전환', value: tab, onPick: setTab, items: [['cal', '달력', 'view-cal'], ['list', '내역', 'view-list']] });
-    const total = h('span', { id: 'list-total', className: 'pb-total num-tabular' }, h('b', null, `${title} ${shown.length}건`), h('small', null, `지출 ${won(out)}${inc ? ` · 수입 +${won(inc)}` : ''}`));
+    const total = h('span', { id: 'list-total', className: 'pb-total num-tabular' }, h('b', null, `${title} ${shown.length}건`), h('small', null, flow(out, inc)));
     const clear = cat && h('button', { id: 'btn-clear-filter', type: 'button', className: 'pb-btn', onClick: () => setCat(null) }, '✕ 전체');
     const find = h('button', { id: 'nav-history', type: 'button', className: 'pb-btn', onClick: () => setSheet('find') }, '🔍 찾기');
     const rows = h('div', { className: 'pb-rows', id: 'main-list' }, shown.length ? list.part.map((e) => h(Row, { key: e.id, e, cats: C, onEdit: p.onEdit })) : h('p', { className: 'pb-empty' }, E.length ? '여기에 해당하는 기록이 없어요' : '아래 ＋ 버튼으로 첫 기록을 남겨 보세요'));
-    const calendar = h(Calendar, { items: S.month.items, at, todayKey, selected: day, cell: fit.cell, onSelect: setDay });
+    const calendar = h(Calendar, { items: S.month.items, at, todayKey, selected: day, cell: fit.cell, onSelect: setDay, week: period === 'week' && [0, 6].map((n) => keyOf(new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7) + n))) });
     return h(x.Fragment, null,
       h('main', { className: 'pb-page' },
         h('header', { className: 'pb-head' }, h('h1', { className: 'pb-sr' }, '포켓버짓'),
@@ -190,13 +224,13 @@ export function views(x, d) {
         h('div', { id: 'dynamic-recommendation-box', className: 'pb-info' },
           h('p', { className: 'num-tabular' }, '쓴 돈 ', h('b', { id: 'main-spent-amount' }, won(u.spent)), !none && ' / 예산 ', !none && h('b', { id: 'main-target-budget' }, won(u.targetBudget)), !none && u.targetBudget !== u.baseTargetBudget && h('small', null, B.rolloverEnabled && u.rolloverAmount ? ' (이월·환불 반영)' : ' (환불·수입 반영)'),
             !none && h('b', { id: 'main-usage-percent', className: cx('pb-right', u.isOverBudget && 'pb-over') }, `${u.usagePercent.toFixed(1)}%`)),
-          none ? h('p', null, '예산을 정하면 하루 권장액을 알려드려요', h('button', { id: 'btn-first-budget', type: 'button', className: 'pb-btn main pb-right', onClick: p.onBudget }, '예산 정하기'))
+          none ? h('p', null, offset ? '이 달에는 예산이 없었어요' : '예산을 정하면 하루 권장액을 알려드려요', !offset && h('button', { id: 'btn-first-budget', type: 'button', className: 'pb-btn main pb-right', onClick: p.onBudget }, '예산 정하기'))
             : h('p', { id: 'recommended-daily-value', className: cx('num-tabular', u.isOverBudget && 'pb-over') }, advice)),
-        h(Notice, { list: E, today, onAdd: p.onAddMonthly, tip, persona, onTip: () => setSheet('advice') }),
+        h(Notice, { list: E, today, onAdd: p.onAddMonthly, tip, persona, onTip: () => setSheet('advice'), install: !p.installed && PB.isApple() && p.onInstall }),
         h('div', { className: 'pb-cats', id: 'category-grid' }, cells.map((c) => {
-          const limit = period === 'month' ? B.categoryLimits?.[c.name] || 0 : 0, over = limit > 0 && c.amount > limit;
+          const limit = period === 'month' ? MB.categoryLimits?.[c.name] || 0 : 0, over = limit > 0 && c.amount > limit, money = limit ? `${tiny(c.amount)}/${tiny(limit)}` : PB.brief(c.amount);
           return h('button', { key: c.name, type: 'button', 'aria-pressed': cat === c.name, className: cx('pb-cat', cat === c.name && 'on'), onClick: () => setCat(cat === c.name ? null : c.name), 'aria-label': `${c.name} ${won(c.amount)}${limit ? ` 한도 ${won(limit)}` : ''}` },
-            h('small', null, `${c.emoji} ${c.name}`), h('b', { className: cx('num-tabular', over && 'pb-over') }, limit ? `${tiny(c.amount)}/${tiny(limit)}` : PB.brief(c.amount)),
+            h('small', null, `${c.emoji} ${c.name}`), h('b', { className: cx('num-tabular', over && 'pb-over'), style: squeeze(money, 8.2) }, money),
             h(Bar, { pct: limit ? (c.amount / limit) * 100 : c.percent, over, color: limit && c.amount / limit >= 0.8 ? '#f59e0b' : c.color }));
         }), pages.length > 1 && h('button', { id: 'btn-more-cats', type: 'button', className: 'pb-cat', onClick: () => setCp((Math.min(cp, pages.length - 1) + 1) % pages.length) }, h('small', null, '다른 분류'), h('b', null, `${Math.min(cp, pages.length - 1) + 1}/${pages.length} ›`))),
         h('section', { ref: slot, className: 'pb-slot' }, fit.both
@@ -217,7 +251,7 @@ export function views(x, d) {
   const Day = ({ day, items, cats, big, onEdit, onAdd, onClose }) => {
     const per = Math.max(3, Math.min(8, Math.floor((window.innerHeight - 260) / (big ? 44 : 38)))), pages = usePages(items, per, day), [out, inc] = sums(items);
     return h(Pop, { title: `${+day.slice(5, 7)}월 ${+day.slice(8)}일(${weekday(day)})`, id: 'day-title', closeId: 'btn-close-day', onClose },
-      h('div', { className: 'pb-list-head' }, h('span', { id: 'day-total', className: 'pb-total num-tabular' }, h('b', null, `${items.length}건`), h('small', null, `지출 ${won(out)}${inc ? ` · 수입 +${won(inc)}` : ''}`)), h(Pager, { p: pages, id: 'day-pager' })),
+      h('div', { className: 'pb-list-head' }, h('span', { id: 'day-total', className: 'pb-total num-tabular' }, h('b', null, `${items.length}건`), h('small', null, flow(out, inc))), h(Pager, { p: pages, id: 'day-pager' })),
       h('div', { className: 'pb-rows', id: 'day-list' }, items.length ? pages.part.map((e) => h(Row, { key: e.id, e, cats, onEdit })) : h('p', { className: 'pb-empty' }, '이날은 기록이 없어요')),
       h('button', { id: 'btn-day-add', type: 'button', className: 'pb-save', onClick: onAdd }, '＋ 이 날짜에 기록하기'));
   };
@@ -240,7 +274,7 @@ export function views(x, d) {
         pick('find-span', '기간', span, setSpan, [['all', '전체 기간'], ...o.years.map((y) => [y, `${y}년 전체`]), ...o.months.map((m) => [m, `${m.slice(0, 4)}년 ${+m.slice(5)}월`])]),
         pick('find-cat', '분류', cat, setCat, [['', '모든 분류'], ...o.cats.map((c) => [c, c])]),
         pick('find-tag', '태그', tag, setTag, [['', '모든 태그'], ...o.tags.map(([t, n]) => [t, `#${t} (${n})`])])),
-      h('div', { className: 'pb-list-head' }, h('span', { id: 'find-total', className: 'pb-total num-tabular' }, h('b', null, `조회 ${list.length}건`), h('small', null, `지출 ${won(out)}${inc ? ` · 수입 +${won(inc)}` : ''}`)), h(Pager, { p: pages, id: 'find-pager' })),
+      h('div', { className: 'pb-list-head' }, h('span', { id: 'find-total', className: 'pb-total num-tabular' }, h('b', null, `조회 ${list.length}건`), h('small', null, flow(out, inc))), h(Pager, { p: pages, id: 'find-pager' })),
       h('div', { ref, className: 'pb-rows grow' }, list.length ? pages.part.map((e) => h(Row, { key: e.id, e, cats: C, onEdit, far: true })) : h('p', { className: 'pb-empty' }, '조건에 맞는 기록이 없어요')));
   };
 
@@ -261,11 +295,11 @@ export function views(x, d) {
       box('지난달보다 많이 달라진 분류', a.hasPrev ? a.changes : [], (c) => h('p', { key: c.name }, h('span', null, c.name), h('b', { className: cx('num-tabular', c.diff > 0 ? 'pb-over' : 'pb-in') }, `${c.diff > 0 ? '+' : '-'}${won(Math.abs(c.diff))}`)), a.hasPrev ? '달라진 분류가 없어요' : '비교할 지난달 기록이 아직 없어요'),
       h('div', { className: 'pb-box pb-year', id: 'annual-report-card' },
         h('div', { className: 'pb-head' }, h('button', { type: 'button', id: 'btn-year-prev', className: 'pb-sq', onClick: () => setYear(year - 1), 'aria-label': '이전 해' }, '‹'), h('b', null, `${year}년`), h('button', { type: 'button', id: 'btn-year-next', className: 'pb-sq', disabled: year >= today.getFullYear() && !E.some((e) => +e.date.slice(0, 4) > year), onClick: () => setYear(year + 1), 'aria-label': '다음 해' }, '›'),
-          h('small', { className: 'pb-right num-tabular' }, `월평균 ${PB.brief(Y.avg)}`)),
+          h('small', { className: 'pb-right num-tabular' }, `월평균 ${PB.brief(Y.avg)} · 단위 만 원`)),
         h('p', { id: 'year-total', className: 'pb-say num-tabular' }, `지출 ${won(Y.out)} · 수입 ${won(Y.income)}`),
         h('div', { className: 'pb-bars' }, Y.months.map((v, i) => {
           const off = (year - today.getFullYear()) * 12 + i - today.getMonth(), on = off === offset;
-          return h('button', { key: i, type: 'button', id: `year-month-${i + 1}`, className: on ? 'on' : '', disabled: off > 0 && !v[0] && !v[1], onClick: () => { goMonth(off); onClose(); }, 'aria-label': `${year}년 ${i + 1}월 지출 ${won(v[0])} 수입 ${won(v[1])} 보기` }, h('small', { className: 'num-tabular' }, v[0] ? tiny(v[0]) : ''), h('span', null, h('i', { style: { height: `${(v[0] / top) * 100}%` } })), h('small', null, i + 1));
+          return h('button', { key: i, type: 'button', id: `year-month-${i + 1}`, className: on ? 'on' : '', disabled: off > 0 && !v[0] && !v[1], onClick: () => { goMonth(off); onClose(); }, 'aria-label': `${year}년 ${i + 1}월 지출 ${won(v[0])} 수입 ${won(v[1])} 보기` }, h('small', { className: 'num-tabular' }, v[0] ? (v[0] < 1e5 ? +(v[0] / 1e4).toFixed(1) : v[0] < 1e8 ? Math.round(v[0] / 1e4) : tiny(v[0])) : ''), h('span', null, h('i', { style: { height: `${(v[0] / top) * 100}%` } })), h('small', null, i + 1));
         }))));
   };
   const Advice = ({ expenses: E, budgets: B, categories: C, settings: T, onSettings, today, report: r, setReport, tip, none }) => {
@@ -291,7 +325,7 @@ export function views(x, d) {
   // ------------------------------------------------------------ 예산
   const Budget = (s) => {
     const caps = usePages(s.cats, 8, 'caps');
-    return h(Sheet, { title: '예산 설정', id: 'budget-modal-title', closeId: 'btn-close-budget-modal', onClose: s.close, extra: h('small', { id: 'budget-month-range', className: 'num-tabular' }, `${s.range.startKey} ~ ${s.range.endKey}`) },
+    return h(Sheet, { title: '예산 설정', id: 'budget-modal-title', closeId: 'btn-close-budget-modal', onClose: s.close, extra: h('small', { id: 'budget-month-range', className: 'num-tabular' }, `${+s.range.startKey.slice(5, 7)}월 1일부터 적용 · 지난달은 그대로`) },
       h('form', { onSubmit: s.submit, className: 'pb-form' },
         h(Seg, { label: '예산 방식', value: s.mode, onPick: s.setMode, items: [['auto', '하나만 넣으면 자동 계산', 'budget-mode-auto'], ['custom', '각각 직접 입력', 'budget-mode-custom']] }),
         h('div', { className: 'pb-cols3' }, [['month', 'monthly', '한 달', s.month], ['week', 'weekly', '일주일(월~일)', s.week], ['day', 'daily', '하루', s.day]].map(([k, id, t, v]) => h('label', { key: k, className: 'pb-field' }, h('small', null, t), h(Money, { id: `input-budget-${id}`, className: 'pb-in-box num-tabular', value: PB.toAmount(v), onValue: (t) => s.setValue(k, t) })))),
@@ -322,9 +356,12 @@ export function views(x, d) {
     };
     const typeNow = useRef(s.type);
     useEffect(() => { if (typeNow.current === s.type) return; typeNow.current = s.type; if (s.method === 'manual' && !s.editing) { picked.current = false; setAuto(false); if (s.merchant) guess(s.merchant); } }, [s.type]);
+    /** 적던 내용이 있으면 실수로 닫혀 사라지지 않게 한 번 물어봅니다. */
+    const o = s.editing, dirty = o ? PB.toAmount(s.amount) !== o.amount || s.merchant !== o.merchant || s.date !== o.date || s.cat !== o.category || s.memo !== (o.memo || '') || s.tags.join() !== (o.tags || []).join() : PB.toAmount(s.amount) > 0 || !!s.merchant.trim() || !!s.memo.trim();
+    const close = () => { if (!dirty || window.confirm('적던 내용을 저장하지 않고 닫을까요?')) s.close(); };
     const closeMore = () => { if (s.tagText.trim()) s.addTag(s.tagText); setMore(false); };
     const extras = [monthly && '🔁 매달 반복', ...mine.map((t) => `#${t}`), s.memo.trim()].filter(Boolean).join(' · ');
-    return h(x.Fragment, null, h(Sheet, { title: s.editing ? '기록 수정' : '기록하기', id: 'add-expense-modal-title', closeId: 'btn-close-add-modal', onClose: s.close, extra: h(Seg, { label: '지출 수입 선택', value: s.type, onPick: s.setType, items: [['expense', '지출', 'tx-type-expense'], ['income', '수입·환불', 'tx-type-income']] }) },
+    return h(x.Fragment, null, h(Sheet, { title: s.editing ? '기록 수정' : '기록하기', id: 'add-expense-modal-title', closeId: 'btn-close-add-modal', onClose: close, extra: h(Seg, { label: '지출 수입 선택', value: s.type, onPick: s.setType, items: [['expense', '지출', 'tx-type-expense'], ['income', '수입·환불', 'tx-type-income']] }) },
       !s.editing && h(Seg, { label: '입력 방법', value: s.method, onPick: s.setMethod, items: [method('manual', '✏️', '직접 입력'), method('sms', '💬', '문자 붙여넣기'), !inc && method('photo', '📷', '영수증 사진')].filter(Boolean) }),
       s.error && !s.ready && h('p', { className: 'pb-msg bad', role: 'alert' }, s.error),
       !s.ready && s.busy && h('div', { className: 'pb-empty' }, s.preview && h('img', { src: s.preview, alt: '올린 사진', className: 'pb-shot' }), h('b', null, s.method === 'photo' ? `영수증 글자를 읽고 있어요 ${s.progress > 0 ? `${s.progress}%` : ''}` : '결제 문자를 분석하고 있어요'), s.method === 'photo' && h(Bar, { pct: s.progress, color: 'var(--accent)' }), h('small', null, s.local ? '사진과 문자는 이 기기 밖으로 나가지 않아요' : '설정하신 Gemini로 분석하고 있어요')),
@@ -339,7 +376,7 @@ export function views(x, d) {
         h('div', { className: 'pb-cols2' }, h('label', { className: 'pb-field' }, h('small', null, '날짜'), h('input', { id: 'input-expense-date', type: 'date', required: true, className: 'pb-in-box num-tabular', value: s.date, onChange: (e) => s.setDate(e.target.value), onBlur: (e) => { if (!e.target.value) s.setDate(keyOf(s.today)); } })),
           h('label', { className: 'pb-field' }, h('small', { className: s.unsure ? 'pb-over' : '' }, s.unsure ? '금액 (꼭 확인)' : '금액 (원)'), h(Money, { inputRef: s.amountRef, id: 'input-expense-amount', className: cx('pb-in-box num-tabular big', inc && 'pb-in'), value: PB.toAmount(s.amount), onValue: s.setAmount }))),
         h('div', { className: 'pb-chips' }, [1e3, 5e3, 1e4, 5e4].map((v) => h('button', { key: v, type: 'button', className: 'pb-chip', onClick: () => s.plus(v) }, `+${v >= 1e4 ? `${v / 1e4}만` : `${v / 1e3}천`}`)), h('button', { type: 'button', className: 'pb-chip', onClick: () => s.setAmount('') }, '지우기')),
-        h('label', { className: 'pb-field' }, h('small', null, inc ? '들어온 곳·내용' : '쓴 곳·품목'), h('input', { id: 'input-expense-merchant', type: 'text', required: true, className: 'pb-in-box', placeholder: inc ? '예: 월급, 쿠팡 환불' : '예: 스타벅스, 이마트', value: s.merchant, ...done, onChange: (e) => { s.setMerchant(e.target.value); guess(e.target.value); } })),
+        h('label', { className: 'pb-field' }, h('small', null, inc ? '들어온 곳·내용 (비워도 돼요)' : '쓴 곳·품목 (비워도 돼요)'), h('input', { id: 'input-expense-merchant', type: 'text', className: 'pb-in-box', placeholder: inc ? '예: 월급, 쿠팡 환불' : '예: 스타벅스, 이마트', value: s.merchant, ...done, onChange: (e) => { s.setMerchant(e.target.value); guess(e.target.value); } })),
         !s.editing && s.method === 'manual' && h(Frequent, { typed: s.merchant, type: s.type, today: s.today, onPick: (e) => { s.pickFrequent(e); setAuto(false); } }),
         h('div', { className: 'pb-field' }, h('div', { className: 'pb-list-head slim' }, h('small', { className: 'pb-grow' }, '분류', auto && h('em', { id: 'cat-auto', className: 'pb-auto' }, ' 자동으로 골랐어요')), h(Pager, { p: cats, what: '분류' })), h('div', { className: 'pb-cols5' }, cats.part.map((c) => h('button', { key: c.id, type: 'button', 'aria-pressed': s.cat === c.name, className: cx('pb-pick', s.cat === c.name && 'on'), onClick: () => { picked.current = true; setAuto(false); s.setCat(c.name); } }, h('span', null, c.emoji), h('small', null, c.name))))),
         h('div', { className: 'pb-field' }, h('div', { className: 'pb-list-head slim' }, h('small', { className: 'pb-grow' }, inc ? '입금된 곳' : '결제 수단'), h(Pager, { p: pms, what: '결제 수단' }), h('button', { id: 'btn-toggle-inline-pm', type: 'button', className: 'pb-link', onClick: s.togglePm }, s.pmOpen ? '취소' : '＋ 추가')),
@@ -382,7 +419,7 @@ export function views(x, d) {
         h('p', { className: 'pb-say pb-over' }, '키를 넣으면 영수증 사진, 결제 문자, 조언용 내역(날짜·분류·상호·금액·태그)이 Google Gemini 서버로 전송됩니다. 키는 이 기기에만 저장되고 백업 파일에는 들어가지 않아요.'),
         h('div', { className: 'pb-line' }, h('input', { id: 'input-gemini-api-key', type: s.showKey ? 'text' : 'password', autoComplete: 'off', className: 'pb-in-box', placeholder: 'Gemini API 키 (선택)', value: T.apiKey, onChange: (e) => s.setKey(e.target.value) }), h('button', { type: 'button', className: 'pb-btn', onClick: s.toggleKey, 'aria-label': 'API 키 표시 전환' }, s.showKey ? '숨기기' : '보기'))));
     const data = () => h(x.Fragment, null,
-      h('div', { className: 'pb-box', id: 'idb-storage-health-card' }, h('h3', null, `이 기기에 ${s.count.toLocaleString('ko-KR')}건 저장됨`), h('p', { className: 'pb-say' }, '기록은 이 기기에만 있어요. 폰을 바꾸거나 앱을 지우기 전에 꼭 백업해 주세요.'), h('p', { className: 'pb-say' }, s.lastBackup ? `마지막 백업: ${s.lastBackup}` : '아직 백업한 적이 없어요')),
+      h('div', { className: 'pb-box', id: 'idb-storage-health-card' }, h('h3', null, `이 기기에 ${s.count.toLocaleString('ko-KR')}건 저장됨`), h('p', { className: 'pb-say' }, '기록은 이 기기에만 있어요. 폰을 바꾸거나 앱을 지우기 전에 꼭 백업해 주세요.'), h('p', { className: 'pb-say' }, s.lastBackup ? `마지막 백업: ${s.lastBackup}${s.unsaved ? ` · 그 뒤 바뀐 것 ${s.unsaved}번` : ''}` : '아직 백업한 적이 없어요')),
       h('div', { className: 'pb-box' }, h('h3', null, '백업하기'), s.linked && h('button', { id: 'btn-quick-resync-cloud-handle', type: 'button', className: 'pb-save', onClick: s.resync }, `연결된 파일(${s.linked.name})에 바로 저장`),
         h('button', { id: 'btn-export-json', type: 'button', className: cx('pb-save', s.linked && 'alt'), onClick: s.backup }, '백업 파일 저장'), h('p', { className: 'pb-say' }, "아이폰은 '파일에 저장'에서 iCloud Drive를, 구글 드라이브 앱이 있으면 'Drive'를 고르면 돼요.")),
       h('div', { className: 'pb-box' }, h('h3', null, '백업 불러오기'), h('div', { className: 'pb-cols2' }, h('button', { id: 'restore-mode-merge', type: 'button', className: 'pb-save alt', onClick: () => s.restore('merge') }, '지금 기록에 합치기'), h('button', { id: 'restore-mode-replace', type: 'button', className: 'pb-save alt', onClick: () => s.restore('replace') }, '백업으로 바꾸기')),

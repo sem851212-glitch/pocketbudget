@@ -359,6 +359,8 @@ export function saveFailed() {
 }
 /** 아이폰·아이패드. 요즘 아이패드는 자기를 맥이라고 알려서 터치 여부도 봅니다. */
 export const isApple = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+/** 카카오톡 같은 앱 안에서 연 화면. 여기서는 홈 화면에 설치할 수 없습니다. */
+export const inApp = () => /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\//i.test(navigator.userAgent);
 /** 엑셀(CSV) 저장. 아이폰은 홈 화면 앱에서 내려받기가 확실하지 않아 공유창('파일에 저장')으로 보냅니다. false=취소 */
 export async function saveCsv(blob, name) {
   if (isApple() && typeof navigator.share === 'function') {
@@ -396,6 +398,55 @@ export function brief(n) {
   return a < 1e8 ? `${s}${Math.floor(a / 1e4).toLocaleString('ko-KR')}만` : `${s}${(Math.floor(a / 1e6) / 100).toLocaleString('ko-KR')}억`;
 }
 
+// ---------------------------------------------------------------- 지난달 예산 보존
+// 예산을 바꾸면 이번 달부터 적용하고, 지난달은 그때의 예산으로 계속 보여 줍니다.
+// budgets.since = 지금 예산을 정한 달, budgets.past = [{ until: 'YYYY-MM'(그 달까지), from: 정한 달, ...그때 예산 }]
+// 처음 예산을 정하기 전의 달은 '예산 없음'입니다. since가 없으면(옛 버전) 모든 지난달에 지금 예산을 씁니다.
+const PLAN = ['mode', 'monthly', 'weekly', 'daily', 'rolloverEnabled', 'incomePolicy', 'categoryLimits'];
+const plan = (b) => Object.fromEntries(PLAN.map((k) => [k, b[k]]));
+const same = (a, b) => PLAN.every((k) => (k === 'categoryLimits' ? JSON.stringify(Object.entries(a[k] || {}).sort()) === JSON.stringify(Object.entries(b[k] || {}).sort()) : (a[k] || 0) === (b[k] || 0)));
+const isMonth = (v) => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+export function keepBudget(old, next, today) {
+  const { since, past } = pastBudgets(old), keep = { ...(since ? { since } : {}), ...(past ? { past } : {}) };
+  if (same(old, next)) return { ...next, ...keep };
+  const m = key(today).slice(0, 7), none = !(old.monthly || old.weekly || old.daily || Object.keys(old.categoryLimits || {}).length);
+  const list = (since || '') < m && (!none || past) ? [...(past || []), { until: key(new Date(today.getFullYear(), today.getMonth(), 0)).slice(0, 7), ...(since ? { from: since } : {}), ...plan(old) }] : past;
+  return { ...next, since: m, ...(list ? { past: list } : {}) };
+}
+/** month('YYYY-MM')에 쓰던 예산 */
+export function budgetFor(b, month) {
+  const p = (b.past || []).find((v) => v.until >= month), from = p ? p.from : b.since;
+  if (from && month < from) return { ...b, monthly: 0, weekly: 0, daily: 0, categoryLimits: {} };
+  return p ? { ...b, ...plan(p) } : b;
+}
+/** 저장본·백업 파일에서 읽을 때 이상한 값은 버립니다. */
+export function pastBudgets(b) {
+  const n = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  const past = (Array.isArray(b?.past) ? b.past : []).filter((v) => v && isMonth(v.until) && n(v.monthly) && n(v.weekly) && n(v.daily))
+    .map((v) => ({ until: v.until, ...(isMonth(v.from) ? { from: v.from } : {}), mode: v.mode === 'custom' ? 'custom' : 'auto', monthly: Math.round(v.monthly), weekly: Math.round(v.weekly), daily: Math.round(v.daily), rolloverEnabled: !!v.rolloverEnabled, incomePolicy: policy(v.incomePolicy),
+      categoryLimits: Object.fromEntries(Object.entries(v.categoryLimits && typeof v.categoryLimits === 'object' ? v.categoryLimits : {}).filter(([, x]) => n(x))) })).sort((x, y) => x.until.localeCompare(y.until));
+  return { ...(isMonth(b?.since) ? { since: b.since } : {}), ...(past.length ? { past } : {}) };
+}
+
+// ---------------------------------------------------------------- 영수증: 짐작한 금액
+let guessed = false;
+export const resetGuess = () => { guessed = false; };
+export const wasGuess = () => guessed;
+/** '합계' 글자를 못 읽었을 때 숫자들만 보고 고릅니다. 받은 돈 = 물건값 + 거스름돈이면 물건값을 씁니다. */
+export function guessTotal(list, weak) {
+  for (let i = list.length - 3; i >= 0; i--) if (list[i] > 0 && list[i + 1] === list[i] + list[i + 2]) { guessed = true; return list[i]; }
+  if (weak || new Set(list).size > 1) guessed = true;
+  return Math.max(...list);
+}
+/** 상호가 아닌 줄: 주소, 영수증 제목, 금액이 적힌 품목, 깨진 영문 */
+export function notShop(line, raw = line) {
+  if (/^(?:주문\s*(?:내역|서|번호)|결제\s*(?:내역|영수증|정보)|거래\s*명세|약제비|카드\s*전표|판매\s*영수증|(?:구매|대표자?|TEL|POS)(?=\s|$))/i.test(line)) return true;
+  if (/(?:특별시|광역시|(?:서울|부산|대구|인천|광주|대전|울산|세종)시?\s+[가-힣]{1,4}[구군]\s|(?:경기|강원|충청[남북]|전라[남북]|경상[남북]|[충전경][남북]|제주)도?\s+[가-힣]{1,4}[시군]\s|[가-힣]{1,4}[구군]\s+[가-힣0-9]+[로길동])/.test(line) && /\d/.test(line)) return true;
+  if (/\d{1,3},\d{3}/.test(raw)) return true;
+  return !/[가-힣]/.test(line) && line.split(' ').some((w) => /^[a-z]/.test(w));
+}
+export const fixShop = (name) => name.replace(/^(?:6525|G525|6S25|GS2S)(?=\s|$)/, 'GS25');
+
 // ---------------------------------------------------------------- 분류 관리
 /** 분류 목록이 바뀔 때 기록과 한도가 함께 따라가게 합니다. 이름 변경은 옮기고, 삭제된 분류는 한도만 지웁니다. */
 export function followCategories(before, after, expenses, budgets) {
@@ -404,11 +455,10 @@ export function followCategories(before, after, expenses, budgets) {
     if (!now.has(c.id)) { if (!kept.has(c.name)) gone.push(c.name); } else if (now.get(c.id) !== c.name) moved.set(c.name, now.get(c.id));
   }
   if (!moved.size && !gone.length) return { expenses, budgets };
-  const limits = {};
-  for (const [k, v] of Object.entries(budgets.categoryLimits || {})) if (!gone.includes(k)) limits[moved.get(k) || k] = v;
+  const follow = (l) => Object.fromEntries(Object.entries(l || {}).filter(([k]) => !gone.includes(k)).map(([k, v]) => [moved.get(k) || k, v]));
   return {
     expenses: moved.size ? expenses.map((e) => (moved.has(e.category) ? { ...e, category: moved.get(e.category) } : e)) : expenses,
-    budgets: { ...budgets, categoryLimits: limits },
+    budgets: { ...budgets, categoryLimits: follow(budgets.categoryLimits), ...(budgets.past ? { past: budgets.past.map((b) => ({ ...b, categoryLimits: follow(b.categoryLimits) })) } : {}) },
   };
 }
 const used = (n) => (n ? `\n\n이미 저장한 기록 ${n}건은 지워지지 않고 그대로 남아요.` : '');
@@ -456,7 +506,7 @@ export function analyze(list, today, which) {
   return {
     range: `${md(a)}~${md(ahead ? b : end)}`, prevRange: `${md(pa)}~${md(pe)}`, spent: total(whole), soFar: total(out), prevSpent: total(prev), hasPrev: prev.length > 0,
     income: total(month.filter((e) => e.type === 'income')), perDay: Math.round(total(out) / (days + 1)), changes,
-    payments: group(whole, (e) => e.paymentMethod), shops: group(whole, (e) => e.merchant).slice(0, 5),
+    payments: group(whole, (e) => e.paymentMethod), shops: group(whole.filter((e) => e.merchant !== e.category), (e) => e.merchant).slice(0, 5),
   };
 }
 
