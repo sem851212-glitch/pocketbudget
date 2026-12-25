@@ -27,6 +27,29 @@
   <body class="antialiased selection:bg-blue-100 selection:text-blue-900">
     <div id="root"></div>
     <script>
+      // 너무 오래된 기기에서는 빈 화면 대신 이유를 보여 줍니다.
+      try { new RegExp('(?<=a)b'); } catch (e) {
+        document.getElementById('root').innerHTML = '<p style="padding:80px 24px;font-size:16px;line-height:1.7;text-align:center">이 기기에서는 포켓버짓을 열 수 없어요.<br>아이폰은 iOS 16.4 이상이 필요해요.<br>설정 → 일반 → 소프트웨어 업데이트를 확인해 주세요.</p>';
+      }
+      // 새 버전을 받으면 한 번 눌러 적용할 수 있게 알려줍니다. (입력 중일 수 있어 저절로 새로고침하지 않습니다.)
+      if ('serviceWorker' in navigator) {
+        var hadOld = !!navigator.serviceWorker.controller, lastCheck = Date.now();
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          if (!hadOld) { hadOld = true; return; }
+          if (document.getElementById('pb-update')) return;
+          var b = document.createElement('button');
+          b.id = 'pb-update'; b.type = 'button';
+          b.textContent = '새 버전이 준비됐어요 · 눌러서 적용';
+          b.style.cssText = 'position:fixed;left:16px;right:16px;top:calc(env(safe-area-inset-top) + 12px);z-index:99999;margin:auto;max-width:360px;padding:14px 16px;border:0;border-radius:16px;background:#0F172A;color:#fff;font-size:14px;font-weight:600;text-align:center';
+          b.onclick = function () { location.reload(); };
+          document.body.appendChild(b);
+        });
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState !== 'visible' || Date.now() - lastCheck < 36e5) return;
+          lastCheck = Date.now();
+          navigator.serviceWorker.getRegistration().then(function (r) { if (r) return r.update(); }).catch(function () {});
+        });
+      }
       // 오프라인 저장이 끝나면 한 번만 알려줍니다.
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.ready.then(function () {

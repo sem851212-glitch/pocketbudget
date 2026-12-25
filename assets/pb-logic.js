@@ -149,7 +149,7 @@ function payment(t, merchant, type, pms) {
 // ---------------------------------------------------------------- 상호
 const ISSUER = '(?:신한|KB\\s*국민|국민|KB|삼성|현대|롯데|우리|하나|NH\\s*농협|농협|NH|BC|비씨|씨티|카카오\\s*뱅크|카카오\\s*페이|토스\\s*뱅크|토스\\s*페이|토스|케이\\s*뱅크|K\\s*뱅크|기업|IBK\\s*기업|IBK|SC\\s*제일|제일|새마을금고|우체국|수협|신협|네이버\\s*페이|삼성\\s*페이|페이코|애플\\s*페이)';
 const CARDNO = '(?:[(\\[]?(?=[\\d*x]*\\d)[\\d*x]{3,8}[)\\]]?)';
-const VERB = '(?:해외\\s*)?(?:승인\\s*취소|결제\\s*취소|취소\\s*완료|취소\\s*처리|승인\\s*완료|결제\\s*완료|승인|취소|결제|사용)(?:\\s*(?:되었습니다|됐습니다|안내|내역|완료|금액|액))*';
+const VERB = '(?:해외\\s*)?(?:승인\\s*취소|결제\\s*취소|취소\\s*완료|취소\\s*처리|승인\\s*완료|결제\\s*완료|승인|취소|결제(?!나라)|사용)(?:\\s*(?:되었습니다|됐습니다|안내|내역|완료|금액|액))*';
 
 function merchantOf(t) {
   const hasAccount = /^\s*[\d*-]*\*[\d*-]*\d[\d*-]*\s*$/m.test(t);
@@ -158,8 +158,8 @@ function merchantOf(t) {
     .replace(FX, ' ') // 12.99 같은 외화 금액을 날짜로 읽지 않게 먼저 지웁니다.
     .replace(/(?<!\d)20\d{2}\s*[./\-년]\s*\d{1,2}\s*[./\-월]\s*\d{1,2}일?/g, ' ')
     .replace(new RegExp(`^.*[가-힣]\\*[가-힣]*님?\\s+\\S+\\s*\\([\\d*]{3,8}\\)\\s*$`, 'gm'), ' ') // "고*종 카드이름(6*2*)" 줄
-    .replace(new RegExp(`^\\s*\\[?\\s*${ISSUER}\\s*(?:카드|체크|은행)*\\s*(?:체크|신용)?\\s*(?:카드)?\\s*\\]?(?:\\s*[A-Z]{1,2}(?=\\s))?\\s*${CARDNO}?(?=\\s*${VERB})?`, 'm'), ' ')
-    .replace(new RegExp(`${ISSUER}\\s*(?:카드|체크카드|체크|은행)\\s*${CARDNO}?`, 'g'), ' ')
+    .replace(new RegExp(`^\\s*\\[?\\s*${ISSUER}\\s*(?:카드|체크|은행(?!구내|[가-힣]*(?:식당|매점|카페)))*\\s*(?:체크|신용)?\\s*(?:카드)?\\s*\\]?(?:\\s*[A-Z]{1,2}(?=\\s))?\\s*${CARDNO}?(?=\\s*${VERB})?`, 'm'), ' ')
+    .replace(new RegExp(`${ISSUER}\\s*(?:카드|체크카드|체크|은행(?!구내|[가-힣]*(?:식당|매점|카페)))\\s*${CARDNO}?`, 'g'), ' ')
     .replace(/(?<![\d*./-])\d{1,2}[/.-]\d{1,2}(?=\s*(?:\([월화수목금토일]\)\s*)?(?:\d{1,2}:|\s|$))/gm, ' ')
     .replace(/\d{1,2}\s*월\s*\d{1,2}\s*일/g, ' ').replace(/\([월화수목금토일]\)/g, ' ')
     .replace(/(?:오전|오후)?\s*\d{1,2}:\d{2}(?::\d{2})?/g, ' ')
@@ -182,7 +182,7 @@ function merchantOf(t) {
 export function rejectSms(raw) {
   const t = String(raw || '');
   if ((t.match(/\[(?:Web|웹|국외|국제)발신\]/gi) || []).length > 1) return '문자가 두 건 이상 들어 있어요. 금액이 섞이지 않게 한 건씩 붙여넣어 주세요.';
-  if (/인증\s*번호|OTP/i.test(t)) return '인증번호 문자예요. 결제 내역이 아니라서 기록하지 않았어요.';
+  if (/인증\s*번호|(?:^|[^A-Za-z])OTP(?![A-Za-z])/i.test(t)) return '인증번호 문자예요. 결제 내역이 아니라서 기록하지 않았어요.';
   if (/\(\s*광고\s*\)|무료\s*수신\s*거부|무료거부/.test(t)) return '광고 문자예요. 결제 내역이 아니라서 기록하지 않았어요.';
   if (/거절|한도\s*초과|승인\s*불가|승인\s*실패|결제\s*실패|잔액\s*부족/.test(t)) return '결제되지 않은(거절된) 문자예요. 돈이 나가지 않아 기록하지 않았어요.';
   if (/결제\s*예정|출금\s*예정|청구\s*금액|이용\s*대금\s*명세|명세서/.test(t)) return '카드값 안내 문자예요. 이미 기록한 카드 지출과 겹치므로 기록하지 않았어요.';
@@ -281,6 +281,58 @@ const isRefund = (name) => name === refundName || /환불|페이백|취소/.test
 export function budgetIncome(items, p) {
   if (p === 'separate') return 0;
   return items.filter((e) => e.type === 'income' && (p !== 'refund_only' || isRefund(e.category))).reduce((a, e) => a + e.amount, 0);
+}
+
+// ---------------------------------------------------------------- 저장 순번
+// 기록은 두 곳(localStorage, IndexedDB)에 저장합니다. 아이폰은 앱을 오래 내려두면 IndexedDB 연결을 끊을 수 있어서,
+// 저장할 때마다 양쪽에 같은 순번을 남기고 다시 열 때 순번이 더 큰(최신) 쪽을 씁니다.
+const REV = 'pocketbudget_rev_v1';
+const revs = () => { try { return JSON.parse(localStorage.getItem(REV)) || {}; } catch { return {}; } };
+let lastRev = 0;
+/** ok=false: localStorage 저장 실패(용량 초과 등). 그쪽 자료는 낡았다고 표시합니다. */
+export function stamp(name, ok) {
+  const all = revs(), v = lastRev = Math.max(Date.now(), lastRev + 1, (all[name] || 0) + 1);
+  all[name] = ok ? v : -1;
+  try { localStorage.setItem(REV, JSON.stringify(all)); } catch { try { localStorage.removeItem(REV); } catch {} }
+  return v;
+}
+export const localNewer = (name, dbRev) => (revs()[name] || 0) > (dbRev || 0);
+export const localTrusted = (name) => (revs()[name] || 0) > 0;
+/** 순번이 없던 옛 버전에서 처음 넘어올 때: 휴대폰 저장소에만 남은 더 새로운 기록이 있는지 */
+export function localHasNewer(local, db) {
+  const ids = new Set(db.map((e) => e.id)), top = db.reduce((m, e) => Math.max(m, e.createdAt || 0), 0);
+  return local.some((e) => !ids.has(e.id) && e.createdAt > top) && local.length >= db.length;
+}
+/** 저장소를 다 읽기 전에 사용자가 추가·수정·삭제한 것을, 읽어 온 기록 위에 다시 얹습니다. */
+export function rebase(first, now, loaded) {
+  if (first === now) return loaded;
+  const was = new Map(first.map((e) => [e.id, e])), is = new Map(now.map((e) => [e.id, e])), have = new Set(loaded.map((e) => e.id));
+  const kept = loaded.filter((e) => is.has(e.id) || !was.has(e.id)).map((e) => (is.has(e.id) && is.get(e.id) !== was.get(e.id) ? is.get(e.id) : e));
+  return [...now.filter((e) => !was.has(e.id) && !have.has(e.id)), ...kept];
+}
+let warned = false;
+export function saveFailed() {
+  if (warned) return;
+  warned = true;
+  setTimeout(() => window.alert('방금 바꾼 내용을 이 기기에 저장하지 못했어요. 저장 공간이 부족할 수 있어요.\n\n앱을 닫기 전에 [백업]에서 백업 파일을 저장해 주세요.'), 0);
+}
+/** 내려받기가 끝나기 전에 파일이 사라지지 않게 천천히 정리합니다. */
+export const releaseLater = (url) => setTimeout(() => URL.revokeObjectURL(url), 60000);
+
+// ---------------------------------------------------------------- 입력 도우미
+/** "12,500.00" → 12500. 전각 숫자도 읽고, 너무 큰 값은 막습니다. */
+export function toAmount(v) {
+  const t = String(v).normalize('NFKC').replace(/\.\d*$/, '').replace(/[^0-9]/g, '').slice(0, 11);
+  return t ? parseInt(t, 10) : 0;
+}
+const AUTO_TAGS = ['환불', '배달', '택시', '해외결제'];
+/** 문자를 다시 분석하면 앞 문자에서 붙은 자동 태그는 빼고 새 태그를 넣습니다. */
+export const mergeTags = (now, add) => Array.from(new Set([...now.filter((t) => !AUTO_TAGS.includes(t)), ...add]));
+/** 좁은 칸용 금액: 천만 원부터 만 원 단위로 줄여 숫자가 잘려 보이지 않게 합니다. */
+export function brief(n) {
+  const a = Math.abs(Math.round(n)), s = n < 0 ? '-' : '';
+  if (a < 1e7) return `${s}${won(a)}`;
+  return a < 1e8 ? `${s}${Math.floor(a / 1e4).toLocaleString('ko-KR')}만` : `${s}${(Math.floor(a / 1e6) / 100).toLocaleString('ko-KR')}억`;
 }
 
 // ---------------------------------------------------------------- 분류 관리
@@ -415,5 +467,6 @@ export function ui(z, x) {
       a.payments.length > 0 && box('m', '결제 수단별', a.payments.map((v) => row(v.name, `${v.name} · ${v.count}건`, won(v.sum)))),
       a.shops.length > 0 && box('t', '많이 쓴 곳', a.shops.map((v) => row(v.name, `${v.name} · ${v.count}건`, won(v.sum)))));
   };
-  return { Frequent, MonthlyToggle, MonthlyCard, Calendar, Stats };
+  const More = ({ left, onMore }) => h('button', { id: 'btn-history-more', type: 'button', onClick: onMore, className: 'w-full py-3 rounded-2xl theme-muted text-xs font-bold hover:opacity-85' }, `이전 내역 더 보기 (${left}일 남음)`);
+  return { More, Frequent, MonthlyToggle, MonthlyCard, Calendar, Stats };
 }
