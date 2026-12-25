@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocketbudget-pwa-v16-big';
+const CACHE_NAME = 'pocketbudget-pwa-v17-care';
 const FILES = [
   "./",
   "./manifest.webmanifest",

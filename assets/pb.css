@@ -34,3 +34,7 @@ button[aria-label^="색상 "]::after{content:"";position:absolute;inset:-6px -3p
 :root[data-big]{--text-xs:.875rem;--text-sm:1rem;--text-base:1.15rem;--text-lg:1.25rem}
 [data-big] .text-\[10px\]{font-size:12.5px}[data-big] .text-\[11px\]{font-size:13px}[data-big] .text-\[13px\]{font-size:15px}[data-big] .text-\[15px\]{font-size:17px}[data-big] .pb-toast{font-size:15px}
 @media (max-width:350px){:root[data-big]{--text-xs:.8rem;--text-sm:.95rem;--text-base:1.05rem;--text-lg:1.15rem}[data-big] .text-\[10px\],[data-big] .text-\[11px\]{font-size:12px}[data-big] .pb-inbadge{display:none}[data-big] [id^=mini-card-] span:not(.num-tabular){font-size:11px;letter-spacing:-.04em}}
+/* 설정의 알림: 아래쪽에서 눌러도 보이게 위에 붙여 둠(누르면 닫힘) */
+.pb-note{position:sticky;top:0;z-index:6;cursor:pointer;background-color:var(--card-bg)!important;background-image:linear-gradient(rgba(16,185,129,.15),rgba(16,185,129,.15));box-shadow:0 4px 12px rgba(15,23,42,.14)}
+.pb-note.text-rose-600{background-image:linear-gradient(rgba(244,63,94,.15),rgba(244,63,94,.15))}
+.pb-pays>button{padding-left:10px;padding-right:10px}

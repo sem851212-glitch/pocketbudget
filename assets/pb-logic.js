@@ -67,9 +67,15 @@ export function calendarMonth(b) { return b && b.monthStartDay !== 1 ? { ...b, m
 /** 자동 연동 예산: 이번 달 날수(28~31일)에 맞춰 주간·하루 예산을 다시 나눕니다. */
 export function fitBudgets(b, today) {
   const v = calendarMonth(b);
-  if (v.mode !== 'auto') return v;
+  if (v.mode !== 'auto') return fillBudget(v, today);
   const n = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate(), weekly = Math.round(v.monthly / n * 7), daily = Math.round(v.monthly / n);
   return v.weekly === weekly && v.daily === daily ? v : { ...v, weekly, daily };
+}
+/** 각각 입력: 한 칸만 적었으면 비운 칸은 그 금액으로 계산합니다(0원 예산으로 보고 '초과'라고 하지 않게). */
+export function fillBudget(b, today) {
+  if (b.mode !== 'custom' || (b.monthly && b.weekly && b.daily) || !(b.monthly || b.weekly || b.daily)) return b;
+  const n = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate(), one = b.monthly ? b.monthly / n : b.weekly ? b.weekly / 7 : b.daily;
+  return { ...b, monthly: b.monthly || Math.round(one * n), weekly: b.weekly || Math.round(one * 7), daily: b.daily || Math.round(one) };
 }
 /** 영수증 날짜: 연도 없는 날짜가 미래로 읽히면 작년으로 */
 export function notFuture(date, hasYear, refKey) {
@@ -245,35 +251,54 @@ export function rejectSms(raw) {
 }
 
 // ---------------------------------------------------------------- 말하듯 적은 짧은 글
-const CARDISH = /발신\]|승인|누적|잔액|출금|입금|이체|일시불|할부|개월|(?:체크|신용|신한|국민|삼성|현대|롯데|우리|하나|농협|BC|비씨|씨티)\s*카드|카드\s*(?:대금|값|론|\()|취소|환불|\*|\d{1,2}:\d{2}|결제(?!\s*(?:했|함|한))|은행|뱅크|https?:/;
+const CARDISH = /발신\]|페이\S*\s*(?:사용|결제|승인)|\(\d{4}\)|승인|누적|잔액|출금|입금|이체|일시불|할부|개월|(?:체크|신용|신한|국민|삼성|현대|롯데|우리|하나|농협|BC|비씨|씨티)\s*카드|카드\s*(?:대금|값|론|\()|취소|환불|\*|\d{1,2}:\d{2}|결제(?!\s*(?:했|함|한))|은행|뱅크|https?:/;
 const N1 = '일이삼사오육칠팔구', SAID = new RegExp(`(?<![\\d,.])(?:(?<![가-힣])(?=[${N1}십백천만억])|(?=\\d))((?:(?:\\d[\\d,.]*|[${N1}])?\\s?[십백천만억]\\s?)*(?:\\d[\\d,]*)?\\s?원?)(?=\\s|$|[.!~]|을|를|어치|짜리|치|이|씩|정도|주고|에|내고|받)`, 'g');
-const DID = new RegExp(`(?:^|\\s+)(?:(?:안|못|더|다|또|막|좀|같이)\\s+)*(?:사\\s*(?:먹|마[시셨심]|줬|줌|서|옴|왔)|먹[었음고]|마[시셨심]|샀|삼(?![가-힣])|썼|씀|냈|냄(?![가-힣])|탔|탐(?![가-힣])|봤|봄(?![가-힣])|받[았음은]|보냈|보냄|보내\\s*[줬주줌]|줬|줌(?![가-힣])|주[셨심]|드[렸림]|벌었|결제|계산|구매|구입|주문|지불|충전\\s*[했함]|들어[왔옴]|생겼|나[갔감])[가-힣]*[\\s.!~ㅋㅎㅠ^]*$`);
+const DID = new RegExp(`(?:^|\\s+)(?:(?:안|못|더|다|또|막|좀|같이)\\s+)*(?:사\\s*(?:먹|마[시셨심]|줬|줌|서|옴|왔)|먹[었음고]|마[시셨심]|샀|삼(?![가-힣])|썼|씀|냈|냄(?![가-힣])|탔|탐(?![가-힣])|봤|봄(?![가-힣])|받[았음은]|보냈|보냄|보내\\s*[줬주줌]|줬|줌(?![가-힣])|주[셨심]|드[렸림]|벌었|결제|계산|구매|구입|주문|지불|충전\\s*[했함]|팔[았음아]|들어[왔옴]|생겼|나[갔감])[가-힣]*[\\s.!~ㅋㅎㅠ^]*$`);
+const AGO = { 하루: 1, 이틀: 2, 사흘: 3, 나흘: 4, 일주일: 7, 열흘: 10, 보름: 15 };
+/** 사람이 적은 날짜: 어제 · 3일 전 · 지난주 토요일 · 25일 · 12월 31일. 연도나 달이 없으면 오늘에서 가장 가까운 날로 봅니다(앞날이면 저장할 때 다시 물어봅니다). */
+function saidDate(t, ref) {
+  const y = ref.getFullYear(), mo = ref.getMonth(), at = (n) => key(new Date(y, mo, ref.getDate() + n)), now = new Date(y, mo, ref.getDate());
+  const past = /[았었했됐왔갔샀썼냈탔봤줬받팔]|[가-힣][음냄씀]$/.test(t), near = (list) => list.filter((d) => d && d - now < (past ? 1 : 32 * 864e5)).sort((a, b) => Math.abs(a - now) - Math.abs(b - now))[0];
+  let m = t.match(/(?<![가-힣])(오늘|어제|어저께|어젯|엊그제|엊그저께|그저께|그제|그끄저께|내일|모레)(?:는|은|에)?(?=[\s,.]|$|아침|점심|저녁|밤|낮|새벽)/);
+  if (m) return { text: m[0], date: at({ 오늘: 0, 어제: -1, 어저께: -1, 어젯: -1, 그끄저께: -3, 내일: 1, 모레: 2 }[m[1]] ?? -2) };
+  m = t.match(/(?<![가-힣\d])(?:(\d{1,3})\s*(일|주일?)|(하루|이틀|사흘|나흘|일주일|열흘|보름))\s*전(?:에|날)?(?![가-힣])/);
+  if (m) return { text: m[0], date: at(-(m[1] ? m[1] * (m[2] === '일' ? 1 : 7) : AGO[m[3]])) };
+  m = t.match(/(?:20\d{2}\s*년\s*)\d{1,2}\s*월\s*\d{1,2}\s*일(?:에|날)?/);
+  if (m) return { text: m[0], date: smsDate(m[0], ref) };
+  m = t.match(/(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:에|날)?/) || t.match(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?![\d/])(?:에)?/);
+  if (m) { const d = near([y - 1, y, y + 1].map((v) => real(v, +m[1], +m[2]))); return d ? { text: m[0], date: key(d) } : null; }
+  m = t.match(/(?:(?:(지난|저번|이번|다음)\s*주)\s*|(지난|저번)\s*)?(?<![가-힣])([월화수목금토일])(?:요일|욜)(?:에|날)?(?![가-힣])/);
+  if (m) {
+    const today = (now.getDay() + 6) % 7, i = '월화수목금토일'.indexOf(m[3]), n = i - today;
+    return { text: m[0], date: at(m[1] ? n + ({ 이번: 0, 다음: 7 }[m[1]] ?? -7) : n > 0 || (n === 0 && m[2]) ? n - 7 : n) };
+  }
+  m = t.match(/(?<!\S)(\d{1,2})일(?:에|날)(?![가-힣])/) || t.match(/^(\d{1,2})일(?=\s)(?!\s*(?:권|이용|동안|치|간|짜리|여행|숙박|정기))/);
+  if (m) { const d = near([-1, 0, 1].map((v) => { const b = new Date(y, mo + v, 1); return real(b.getFullYear(), b.getMonth() + 1, +m[1]); })); return d ? { text: m[0], date: key(d) } : null; }
+  return null;
+}
 /** 카드 문자가 아니라 사람이 짧게 쓴 말("어제 떡볶이 3천원")이면 날짜·금액·곳을 나눠 읽습니다. 아니면 null */
 export function parseSaid(text, ref, cats, pms) {
-  const t = String(text || '').normalize('NFC').trim();
+  let t = String(text || '').normalize('NFC').trim(), paid = '';
+  if (t.length <= 40 && !/\n/.test(t)) t = t.replace(/(?<!\S)([가-힣A-Za-z]*(?:카드|페이|현금|계좌\s?이체|계좌|통장))으?로(?=\s)/, (_, w) => { paid = w; return ' '; }).trim(); // "현금으로 붕어빵 3천원"
   if (!t || t.length > 40 || /\n/.test(t) || CARDISH.test(t)) return null;
   let found = [...t.matchAll(SAID)].map((m) => ({ m, n: readKorean(m[1]) || (/^\d[\d,]*\s?원?$/.test(m[1].trim()) ? toAmount(m[1]) : 0) })).filter((v) => v.n > 0);
   const won = found.filter((v) => /원\s*$/.test(v.m[1]));
   found = won.length ? won : found.filter((v) => /[만천백억]/.test(v.m[1]) || v.n >= 100);
   if (found.length !== 1) return null; // 금액이 없거나 둘 이상이면 헷갈리지 않게 원래 방식으로 읽습니다.
-  const { m, n: amount } = found[0], back = (n) => key(new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() - n));
+  const { m, n: amount } = found[0];
   let rest = `${t.slice(0, m.index)} ${t.slice(m.index + m[0].length).replace(/^(?:을|를|어치|짜리|치|이나|이|씩|정도|주고|에|내고)(?=\s|$)/, '')}`, date = key(ref);
-  const day = rest.match(/(?<![가-힣])(오늘|어제|어저께|그저께|그제)(?:는|은|에)?(?![가-힣])/);
-  if (day) { date = back(day[1] === '오늘' ? 0 : day[1][0] === '어' ? 1 : 2); rest = rest.replace(day[0], ' '); }
-  else {
-    const md = rest.match(/(?:20\d{2}\s*년\s*)?\d{1,2}\s*월\s*\d{1,2}\s*일(?:에|날)?|(?<![\d/])\d{1,2}\/\d{1,2}(?![\d/])(?:에)?/);
-    if (md) { date = smsDate(md[0], ref); rest = rest.replace(md[0], ' '); }
-  }
+  const when = saidDate(rest, ref);
+  if (when) { date = when.date; rest = rest.replace(when.text, ' '); }
   rest = rest.replace(/(?<![가-힣])(?:아침|점심|저녁|밤|새벽|방금|아까)에(?![가-힣])/, ' ').replace(/\s+/g, ' ').trim();
-  const buy = /샀|삼$|먹|마셨|마심|썼|씀|(?<!보)냈|탔|결제|계산|구매|구입|주문|지불|드렸|드림|사\s?[줬줌]/.test(rest), give = /줬|줌$|준\s*돈|보냈|보냄|보내/.test(rest), child = /동생|아들|딸|조카|손자|손녀/.test(rest);
+  const buy = /샀|삼$|먹|마셨|마심|썼|씀|(?<!보)냈|탔|결제|계산|구매|구입|주문|지불|드렸|드림|사\s?[줬줌]/.test(rest), give = /줬|줌$|준\s*돈|보냈|보냄|보내/.test(rest), child = /동생|아들|딸|조카|손자|손녀|손주/.test(rest);
   const from = /주[셨심]/.test(rest) || ((/[가-힣](?:가|이|께서)\s/.test(rest) || /엄마|아빠|할머니|할아버지|이모|고모|삼촌/.test(rest)) && !/한테|에게|께(?!서)/.test(rest));
-  const got = !buy && (give || /주[셨심]/.test(rest) ? from : /받[았음은]|벌었|생겼|들어[왔옴]|월급|세뱃돈/.test(rest) || (/용돈$/.test(rest) && !child));
+  const got = !buy && (give || /주[셨심]/.test(rest) ? from : /받[았음은]|벌었|생겼|들어[왔옴]|월급|세뱃돈|팔[았음아]|당첨(?:금|됐|돼|되)?(?![가-힣])|기초연금|노령연금/.test(rest) || (/용돈$/.test(rest) && !child));
   let name = rest, prev;
   do { prev = name; name = name.replace(DID, '').trim(); } while (name !== prev);
   name = name.replace(/(?<=[가-힣A-Za-z\d]{2})(?:에서|에게서|한테서|한테|에게|께서)(?=\s|$)/g, '').replace(got ? /(?<=[가-힣]{2})(?:가|이)(?=\s|$)/ : /(?!)/, '')
     .replace(/(?<=[가-힣A-Za-z\d]{2})(?:을|를|으로)$/, '').replace(/^[\s,.·:~!-]+|[\s,.·:~!ㅋㅎㅠ-]+$/g, '').slice(0, 40);
   const type = got ? 'income' : 'expense';
-  return { type, date, merchant: name || (got ? '수입' : ''), amount, category: suggestCategory(name, type, cats) || unknownCategory(type, cats), paymentMethod: got ? '' : lastPayment(pms, type), suggestedTags: [], note: '', memo: '', said: true };
+  return { type, date, merchant: name || (got ? '수입' : ''), amount, category: suggestCategory(name, type, cats) || unknownCategory(type, cats), paymentMethod: paid ? payment(/현금/.test(paid) ? `${paid} 계좌` : paid, '', type, pms) : got ? '' : lastPayment(pms, type), suggestedTags: [], note: '', memo: '', said: true };
 }
 
 export function parseSms(raw, ref, cats, pms) {
@@ -320,9 +345,14 @@ export function findDuplicate(entry, list = history) {
   const k = norm(entry.merchant);
   return list.find((e) => isReal(e) && e.type === entry.type && e.date === entry.date && e.amount === entry.amount && norm(e.merchant) === k) || null;
 }
+/** 태그 칸: "여행, 친구 #맛집"처럼 한꺼번에 적어도 하나씩 나눕니다. */
+export const splitTags = (v) => [...new Set(String(v).split(/[,#]+/).map((t) => t.trim()).filter(Boolean))];
+const future = (date, ask, today) => date <= key(today) || ask(`오늘 이후의 날짜예요: ${dayLabel(date)}\n\n[확인] 이 날짜로 저장\n[취소] 돌아가서 날짜 수정`);
+/** 수정할 때도 날짜를 앞날로 바꿨으면 한 번 물어봅니다. */
+export const editOk = (entry, old, ask, today = new Date()) => (old && old.date === entry.date) || future(entry.date, ask, today);
 /** 반환: {action:'save'} | {action:'remove', id} | {action:'stop'} */
 export function beforeSave(entry, list, ask, today = new Date()) {
-  if (entry.date > key(today) && !ask(`오늘 이후의 날짜예요: ${dayLabel(entry.date)}\n\n[확인] 이 날짜로 저장\n[취소] 돌아가서 날짜 수정`)) return { action: 'stop' };
+  if (!future(entry.date, ask, today)) return { action: 'stop' };
   const orig = findCancelled(entry, list);
   if (orig && ask(`취소된 결제의 원래 내역을 찾았어요.\n\n${label(orig)}\n\n[확인] 원래 내역을 삭제 (추천)\n[취소] 그대로 두고 환불 내역으로 따로 저장`)) return { action: 'remove', id: orig.id };
   if (findDuplicate(entry, list) && !ask(`같은 내역이 이미 있어요.\n\n${label(entry)}\n\n한 건 더 저장할까요?`)) return { action: 'stop' };
@@ -470,6 +500,7 @@ const PLAN = ['mode', 'monthly', 'weekly', 'daily', 'rolloverEnabled', 'incomePo
 const plan = (b) => Object.fromEntries(PLAN.map((k) => [k, b[k]]));
 const same = (a, b) => PLAN.every((k) => (k === 'categoryLimits' ? JSON.stringify(Object.entries(a[k] || {}).sort()) === JSON.stringify(Object.entries(b[k] || {}).sort()) : (a[k] || 0) === (b[k] || 0)));
 const isMonth = (v) => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+export const samePlan = same;
 export function keepBudget(old, next, today) {
   const { since, past } = pastBudgets(old), keep = { ...(since ? { since } : {}), ...(past ? { past } : {}) };
   if (same(old, next)) return { ...next, ...keep };
@@ -538,6 +569,14 @@ export function lastPayment(methods, type = 'expense') {
 export function uniqueIds(list) {
   const seen = new Set();
   return list.map((c) => { let id = c.id; for (let i = 2; seen.has(id); i++) id = `${c.id}-${i}`; seen.add(id); return id === c.id ? c : { ...c, id }; });
+}
+/** 기록하던 중에 분류를 바꾸고 돌아왔을 때 고를 분류: 방금 추가한 것 → 이름을 바꾼 것 → 지웠으면 '기타' */
+export function keepCat(prev, next, name, type) {
+  const added = next.filter((c) => !prev.some((p) => p.id === c.id) && (c.kind === type || c.kind === 'both'));
+  if (added.length === 1 && next.length === prev.length + 1) return added[0].name;
+  const was = prev.find((c) => c.name === name), now = was && next.find((c) => c.id === was.id);
+  if (!was || next.some((c) => c.name === name)) return name;
+  return now ? now.name : unknownCategory(type, next);
 }
 /** 백업의 분류를 지금 분류에 합칩니다. 이름만 다른 같은 분류는, 아직 안 쓴 쪽을 백업의 이름으로 바꿉니다. */
 export function mergeList(mine, theirs, used) {
@@ -634,7 +673,7 @@ export const dayBefore = (k) => { const [y, m, d] = k.split('-').map(Number); re
 export function dayWord(k, todayKey) {
   if (!validDate(k)) return '';
   const n = Math.round((new Date(`${todayKey}T12:00:00`) - new Date(`${k}T12:00:00`)) / 864e5);
-  return n === 0 ? '오늘' : n === 1 ? '어제' : n === 2 ? '그저께' : n === -1 ? '내일' : n > 0 && n < 7 ? `${n}일 전` : `${WD[weekday(k)]}요일`;
+  return n === 0 ? '오늘' : n === 1 ? '어제' : n === 2 ? '그저께' : n === -1 ? '내일' : n > 0 && n < 7 ? `${n}일 전` : n < 0 && n > -7 ? `${-n}일 뒤` : `${{ [-1]: '작년 ', 1: '내년 ' }[k.slice(0, 4) - todayKey.slice(0, 4)] || ''}${WD[weekday(k)]}요일`;
 }
 export function forget() { setBigText(false); try { for (const k of [TAB, CAL, SKIP]) localStorage.removeItem(k); } catch {} }
 /** 첫 화면에서 보던 달 그대로 달력을 엽니다. */
@@ -679,7 +718,7 @@ export function tip({ month: m, week: w, day: d, persona, custom = '', empty, no
     if (m.isOverBudget) return `🚨 이번 달 예산보다 ${won(m.overAmount)} 더 썼어요! 남은 ${n}일은 꼭 필요한 지출만 하세요!`;
     if (w.isOverBudget || d.isOverBudget) return `🌶️ 이번 달 예산이 남았다고 방심하면 안 돼요! ${w.isOverBudget ? `이번 주 예산보다 ${won(w.overAmount)}` : `오늘 예산보다 ${won(d.overAmount)}`} 더 썼어요.`;
     if (fastWeek(w)) return `⚡ 이번 주 예산을 벌써 ${pct(w)}나 썼어요! 일요일까지 하루 ${won(perDay(m, w))}을 넘기지 마세요!`;
-    return `🔥 이번 달 예산의 ${pct(m)}를 썼어요. 아직은 괜찮아요!${top ? ` 하지만 '${top.category}'지출을 방심하면 금방 줄어들어요.` : ''} 오늘은 ${can}까지만!`;
+    return `🔥 이번 달 예산의 ${pct(m)}를 썼어요. 아직은 괜찮아요!${top ? ` 하지만 '${top.category}' 지출을 방심하면 예산이 금방 줄어들어요.` : ''} 오늘은 ${can}까지만!`;
   }
   if (persona === 'analyst') {
     const most = top ? ` 가장 많이 쓴 분류는 '${top.category}' ${won(top.amount)}(${Math.round(top.percent)}%)이에요.` : '';
@@ -862,7 +901,7 @@ export function ui(z, x) {
     x.useEffect(() => {
       const was = seen.current; seen.current = list;
       if (was === list) return;
-      const old = new Set(was.map((e) => e.id)), add = list.filter((e) => !old.has(e.id) && Date.now() - e.createdAt < 5000), at = (e) => `${+e.date.slice(5, 7)}/${+e.date.slice(8)}`;
+      const old = new Set(was.map((e) => e.id)), add = list.filter((e) => !old.has(e.id) && Date.now() - e.createdAt < 5000), at = (e) => `${e.date.slice(0, 4) === String(new Date().getFullYear()) ? '' : `${e.date.slice(0, 4)}년 `}${+e.date.slice(5, 7)}/${+e.date.slice(8)}`;
       if (add.length === 1) setText(`저장했어요 · ${at(add[0])} ${add[0].merchant} ${add[0].type === 'income' ? '+' : ''}${won(add[0].amount)}`);
       else if (add.length) setText(`${add.length}건을 저장했어요`);
       else if (was.length === list.length + 1 && list.every((e) => old.has(e.id))) setText('삭제했어요');
