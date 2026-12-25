@@ -428,23 +428,74 @@ export function rebase(first, now, loaded) {
   const kept = loaded.filter((e) => is.has(e.id) || !was.has(e.id)).map((e) => (is.has(e.id) && is.get(e.id) !== was.get(e.id) ? is.get(e.id) : e));
   return [...now.filter((e) => !was.has(e.id) && !have.has(e.id)), ...kept];
 }
-let warned = false;
-export function saveFailed() {
-  if (warned) return;
-  warned = true;
+// ---------------------------------------------------------------- 저장본 점검
+// 휴대폰 저장소의 글자가 깨졌거나 비었는데 순번만 '최신'이면, 멀쩡한 IndexedDB 쪽을 빈 내용으로 덮어쓸 수 있습니다. 켤 때 한 번 확인합니다.
+const list1 = (v) => Array.isArray(v) && v.length > 0;
+const KEEP = { expenses: Array.isArray, budgets: (v) => typeof v?.monthly === 'number', categories: list1, paymentMethods: list1, settings: (v) => !!v && typeof v === 'object' };
+try {
+  const all = revs(); let bad = false;
+  for (const [name, fine] of Object.entries(KEEP)) {
+    let ok = false;
+    try { ok = fine(JSON.parse(localStorage.getItem(`pocketbudget_${name === 'paymentMethods' ? 'payment_methods' : name}_v1`))); } catch {}
+    if (!ok && all[name] > 0) { all[name] = -1; bad = true; }
+  }
+  if (bad) localStorage.setItem(REV, JSON.stringify(all));
+} catch {}
+// 앱을 켜고 저장본을 다 불러오기 전에 적은 것은 따로 보관했다가, 불러온 기록에 합칩니다(그 사이에 앱을 닫아도 남게).
+const PEND = 'pocketbudget_pending_v1';
+let before = null;
+try { const v = JSON.parse(localStorage.getItem(PEND)); if (Array.isArray(v?.add) && Array.isArray(v.del)) before = { add: v.add.filter((e) => e && e.id && validDate(e.date)), del: v.del }; } catch {}
+export function applyPending(list) {
+  if (!before) return list;
+  const add = new Map(before.add.map((e) => [e.id, e])), del = new Set(before.del), have = new Set(list.map((e) => e.id));
+  return [...before.add.filter((e) => !have.has(e.id)), ...list.filter((e) => !del.has(e.id)).map((e) => add.get(e.id) || e)];
+}
+export function keepPending(first, now) {
+  if (first === now) return;
+  const was = new Map(first.map((e) => [e.id, e])), is = new Set(now.map((e) => e.id)), add = new Map((before?.add || []).filter((e) => is.has(e.id)).map((e) => [e.id, e]));
+  for (const e of now) if (was.get(e.id) !== e) add.set(e.id, e);
+  const del = [...new Set([...(before?.del || []), ...first.map((e) => e.id)])].filter((id) => !is.has(id));
+  try { localStorage.setItem(PEND, JSON.stringify({ add: [...add.values()], del })); } catch { saveFailed('expenses'); }
+}
+export const slowStore = () => window.alert('저장된 기록을 불러오는 데 시간이 걸리고 있어요. 앱을 완전히 닫았다가 다시 열어 주세요.\n\n방금 입력한 내용은 보관되어 있어요.');
+/** 백업 파일에 적힌 날짜 → "12월 20일 (일)". 없으면 '' */
+export function backupDay(iso) { const d = new Date(typeof iso === 'string' ? iso : NaN); return Number.isNaN(d.getTime()) ? '' : dayLabel(key(d)); }
+/** 백업 파일의 화면 색·말투·첫 화면 구성 가운데 쓸 수 있는 것만 */
+export function pickLook(v, themes, voices) {
+  if (!v || typeof v !== 'object') return null;
+  const o = { widgets: {} };
+  if (themes.some((t) => t.id === v.theme)) o.theme = v.theme;
+  if (voices.some((t) => t.id === v.persona)) o.persona = v.persona;
+  if (typeof v.customPersonaPrompt === 'string') o.customPersonaPrompt = v.customPersonaPrompt.slice(0, 200);
+  for (const k of ['aiBriefing', 'miniSummary', 'donutChart', 'recentList']) if (typeof v.widgets?.[k] === 'boolean') o.widgets[k] = v.widgets[k];
+  return o;
+}
+const failed = new Set(); let warned = 0, tell = null;
+export const saveOk = () => failed.size === 0;
+export function saveDone(name) { failed.delete(name); if (name === 'expenses') try { localStorage.removeItem(PEND); } catch {} }
+export function saveFailed(name) {
+  failed.add(name);
+  tell?.('⚠️ 저장하지 못했어요');
+  if (Date.now() - warned < 60000) return; // 계속 실패하면 1분에 한 번만 알립니다.
+  warned = Date.now();
   setTimeout(() => window.alert('방금 변경한 내용을 저장하지 못했어요. 휴대폰 저장 공간이 부족할 수 있어요.\n\n앱을 닫기 전에 [백업]을 눌러 백업 파일을 저장해 주세요.'), 0);
 }
 /** 아이폰·아이패드. 요즘 아이패드는 자기를 맥이라고 알려서 터치 여부도 봅니다. */
 export const isApple = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 /** 카카오톡 같은 앱 안에서 연 화면. 여기서는 홈 화면에 설치할 수 없습니다. */
 export const inApp = () => /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\//i.test(navigator.userAgent);
+/** 백업 파일 읽기. 다른 파일 위에 덮어써서 뒤에 옛 글자가 남은 파일도 앞부분(온전한 백업)만 읽습니다. */
+export function readJson(text) {
+  const t = String(text).replace(/^\uFEFF/, '');
+  try { return JSON.parse(t); } catch (e) { const end = t.search(/\n\}/); if (end > 0) return JSON.parse(t.slice(0, end + 2)); throw e; }
+}
 /** 엑셀(CSV) 저장. 아이폰은 홈 화면 앱에서 내려받기가 확실하지 않아 공유창('파일에 저장')으로 보냅니다. false=취소 */
 export async function saveCsv(blob, name) {
-  if (isApple() && typeof navigator.share === 'function') {
+  if ((isApple() || window.PocketAndroid) && typeof navigator.share === 'function') {
     try {
       const file = new File([blob], name, { type: 'text/csv' });
       if (!navigator.canShare || navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return true; }
-    } catch (e) { if (e && e.name === 'AbortError') return false; }
+    } catch (e) { if (e && e.name === 'AbortError') return /못했/.test(e.message) ? null : false; }
   }
   const url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = url; a.download = name;
@@ -907,6 +958,7 @@ export function ui(z, x) {
       else if (was.length === list.length + 1 && list.every((e) => old.has(e.id))) setText('삭제했어요');
       else if (was.length === list.length) { const b = new Map(was.map((e) => [e.id, e])), c = list.filter((e) => b.get(e.id) && b.get(e.id) !== e); if (c.length === 1) setText(`수정했어요 · ${at(c[0])} ${c[0].merchant} ${won(c[0].amount)}`); }
     }, [list]);
+    x.useEffect(() => { tell = setText; return () => { tell = null; }; }, []);
     x.useEffect(() => { if (!text) return undefined; const t = setTimeout(() => setText(''), 2600); return () => clearTimeout(t); }, [text]);
     return text ? z.jsx('p', { id: 'pb-toast', role: 'status', className: 'pb-toast', children: text }) : null;
   };
