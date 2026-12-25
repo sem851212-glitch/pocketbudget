@@ -14,7 +14,7 @@
     <meta name="format-detection" content="telephone=no" />
     <meta
       name="description"
-      content="누구나 쉽게 쓰는 가계부. 금액만 적으면 끝! 인터넷이 없어도 열려요."
+      content="누구나 쉽게 쓰는 가계부. 금액만 입력하면 되고, 인터넷이 없어도 열려요."
     />
     <title>포켓버짓 · 누구나 쉬운 가계부</title>
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
@@ -40,7 +40,7 @@
           if (document.getElementById('pb-update')) return;
           var b = document.createElement('button');
           b.id = 'pb-update'; b.type = 'button';
-          b.textContent = '앱이 새로워졌어요 · 여기를 누르세요';
+          b.textContent = '새 버전이 준비됐어요 · 눌러서 업데이트';
           b.style.cssText = 'position:fixed;left:16px;right:16px;top:calc(env(safe-area-inset-top) + 12px);z-index:99999;margin:auto;max-width:360px;padding:14px 16px;border:0;border-radius:16px;background:#0F172A;color:#fff;font-size:14px;font-weight:600;text-align:center';
           b.onclick = function () { location.reload(); };
           document.body.appendChild(b);
@@ -60,7 +60,7 @@
           } catch (e) { return; }
           var t = document.createElement('div');
           t.setAttribute('role', 'status');
-          t.textContent = '✓ 준비 끝! 이제 인터넷이 없어도 열려요';
+          t.textContent = '✓ 준비 완료! 이제 인터넷이 없어도 열려요';
           t.style.cssText = 'position:fixed;left:16px;right:16px;top:calc(env(safe-area-inset-top) + 12px);z-index:99999;margin:auto;max-width:360px;padding:14px 16px;border-radius:16px;background:#0F172A;color:#fff;font-size:14px;font-weight:600;text-align:center;pointer-events:none';
           document.body.appendChild(t);
           setTimeout(function () { t.remove(); }, 3500);

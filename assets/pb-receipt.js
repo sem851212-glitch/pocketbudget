@@ -302,7 +302,7 @@ const openPhoto = (file) => new Promise((done, fail) => {
     g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
     try { done(g.getImageData(0, 0, c.width, c.height)); } catch (e) { fail(e); } finally { c.width = c.height = 1; }
   };
-  i.onerror = () => { URL.revokeObjectURL(u); fail(new Error('사진을 열지 못했어요. 다른 사진으로 해 보세요.')); };
+  i.onerror = () => { URL.revokeObjectURL(u); fail(new Error('사진을 열지 못했어요. 다른 사진을 선택해 주세요.')); };
   i.src = u;
 });
 /** 금액을 읽은 줄 언저리만 잘라, 화면에서 바로 비교할 수 있게 합니다. */
@@ -320,7 +320,7 @@ export async function scan(file, today, onStep) {
   try { out = await call({ width: im.width, height: im.height, buffer: im.data.buffer }, [im.data.buffer], onStep); } catch (e) {
     if (token !== job) return null;
     console.warn('photo', e.message);
-    throw new Error(e.message === '시간 초과' ? '사진을 읽는 데 너무 오래 걸려 멈췄어요. 다시 해 보거나 금액을 직접 적어 주세요.' : '사진 인식을 시작하지 못했어요. 앱을 완전히 닫았다가 다시 열어 보세요. 급하면 [직접 적기]를 눌러 적으세요.');
+    throw new Error(e.message === '시간 초과' ? '사진을 읽는 데 시간이 너무 오래 걸려 중단했어요. 다시 시도하거나 직접 입력해 주세요.' : '사진 인식을 시작하지 못했어요. 앱을 완전히 닫았다가 다시 열어 주세요. 급하시면 [직접 입력]을 이용해 주세요.');
   }
   if (token !== job) return null;
   if (out.lines.length < 3) throw new Error('글자를 찾지 못했어요. 밝은 곳에서 영수증만 화면에 꽉 차게 다시 찍어 주세요.');
@@ -332,7 +332,7 @@ export async function scan(file, today, onStep) {
 /** 인식이 끝난 뒤 보여 줄 안내 */
 export function scanNote(r) {
   // 오래된 영수증은 그 달 기록으로 들어가므로, 저장한 뒤 안 보인다고 놀라지 않게 미리 알려 줍니다.
-  const day = !r.date ? '날짜를 읽지 못해 오늘로 넣었어요. ' : r.today && r.date.slice(0, 7) !== r.today.slice(0, 7) ? `${+r.date.slice(0, 4)}년 ${+r.date.slice(5, 7)}월 ${+r.date.slice(8)}일 영수증이라 그 달 기록에 들어가요. ` : '';
-  if (r.amount === null) return `금액을 읽지 못했어요. 직접 적거나 다시 찍어 주세요. ${day}`.trim();
+  const day = !r.date ? '날짜를 읽지 못해 오늘 날짜로 입력했어요. ' : r.today && r.date.slice(0, 7) !== r.today.slice(0, 7) ? `${+r.date.slice(0, 4)}년 ${+r.date.slice(5, 7)}월 ${+r.date.slice(8)}일 영수증이어서 그 달의 내역에 저장돼요. ` : '';
+  if (r.amount === null) return `금액을 읽지 못했어요. 직접 입력하거나 다시 찍어 주세요. ${day}`.trim();
   return `${r.amountSure ? '' : '금액이 확실하지 않아요. 영수증과 꼭 비교해 주세요. '}${day}`.trim();
 }
