@@ -50,9 +50,30 @@ function smsDate(t, ref) {
     t.match(/(?<![\d*./-])(\d{1,2})[.-](\d{1,2})(?=\s*(?:\([월화수목금토일]\)\s*)?\d{1,2}:\d{2})/);
   return (m && fromMonthDay(+m[1], +m[2], ref)) || key(ref);
 }
+/** 달력에 실제로 있는 날짜인지 (2월 30일 같은 날짜를 걸러 냅니다) */
+export function validDate(k) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(k);
+  return !!m && +m[1] >= 1900 && !!real(+m[1], +m[2], +m[3]);
+}
+/** 백업 파일의 잘못된 날짜: 그 달의 말일로 맞추고, 읽을 수 없으면 오늘로 */
+export function fixDate(k) {
+  if (validDate(k)) return k;
+  const m = /^(\d{4})-(0[1-9]|1[0-2])-\d{2}$/.exec(k);
+  return key(m && +m[1] >= 1900 ? new Date(+m[1], +m[2], 0) : new Date());
+}
+/** 예전의 '월 시작일' 설정은 쓰지 않습니다. 한 달은 언제나 1일부터 말일까지입니다. */
+export function calendarMonth(b) { return b && b.monthStartDay !== 1 ? { ...b, monthStartDay: 1 } : b; }
+/** 자동 연동 예산: 이번 달 날수(28~31일)에 맞춰 주간·하루 예산을 다시 나눕니다. */
+export function fitBudgets(b, today) {
+  const v = calendarMonth(b);
+  if (v.mode !== 'auto') return v;
+  const n = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate(), weekly = Math.round(v.monthly / n * 7), daily = Math.round(v.monthly / n);
+  return v.weekly === weekly && v.daily === daily ? v : { ...v, weekly, daily };
+}
 /** 영수증 날짜: 연도 없는 날짜가 미래로 읽히면 작년으로 */
 export function notFuture(date, hasYear, refKey) {
-  if (hasYear || date <= refKey) return date;
+  if (validDate(date) && (hasYear || date <= refKey)) return date;
+  if (hasYear) return refKey;
   const [y, m, d] = date.split('-').map(Number), t = real(y - 1, m, d);
   return t ? key(t) : refKey;
 }
@@ -212,7 +233,8 @@ export function findDuplicate(entry, list = history) {
   return list.find((e) => isReal(e) && e.type === entry.type && e.date === entry.date && e.amount === entry.amount && norm(e.merchant) === k) || null;
 }
 /** 반환: {action:'save'} | {action:'remove', id} | {action:'stop'} */
-export function beforeSave(entry, list, ask) {
+export function beforeSave(entry, list, ask, today = new Date()) {
+  if (entry.date > key(today) && !ask(`날짜가 아직 오지 않은 ${dayLabel(entry.date)}이에요.\n\n[확인] 이 날짜로 저장해요\n[취소] 돌아가서 날짜를 고쳐요`)) return { action: 'stop' };
   const orig = findCancelled(entry, list);
   if (orig && ask(`취소된 원래 지출을 찾았어요.\n\n${label(orig)}\n\n[확인] 이 지출을 지워서 합계를 맞춰요 (추천)\n[취소] 지우지 않고 환불 수입으로 따로 기록해요`)) return { action: 'remove', id: orig.id };
   if (findDuplicate(entry, list) && !ask(`같은 내역이 이미 있어요.\n\n${label(entry)}\n\n한 번 더 기록할까요?`)) return { action: 'stop' };
@@ -293,10 +315,8 @@ export function incomeCategory(cats, name) {
 export const dayLabel = (k) => { const [y, m, d] = k.split('-').map(Number); return `${y}.${m}.${d} (${'일월화수목금토'[new Date(y, m - 1, d).getDay()]})`; };
 
 // ---------------------------------------------------------------- 지출 분석
-const span = (d, start) => {
-  const back = d.getDate() < start ? 1 : 0, a = new Date(d.getFullYear(), d.getMonth() - back, start);
-  return [a, new Date(a.getFullYear(), a.getMonth() + 1, start - 1)];
-};
+/** 그 날짜가 속한 달의 1일과 말일 (양력, 윤년 포함) */
+const span = (d) => [new Date(d.getFullYear(), d.getMonth(), 1), new Date(d.getFullYear(), d.getMonth() + 1, 0)];
 const total = (l) => l.reduce((a, e) => a + e.amount, 0);
 const group = (l, f) => {
   const m = new Map();
@@ -304,11 +324,10 @@ const group = (l, f) => {
   return [...m.values()].sort((a, b) => b.sum - a.sum);
 };
 /** which 0=이번 달(오늘까지, 지난달 같은 일수와 비교), 1=지난달(한 달 전체끼리 비교) */
-export function analyze(list, today, startDay, which) {
-  const start = Math.min(28, Math.max(1, startDay || 1));
-  let [a, b] = span(today, start);
-  if (which) [a, b] = span(new Date(a.getFullYear(), a.getMonth(), a.getDate() - 1), start);
-  const [pa, pb] = span(new Date(a.getFullYear(), a.getMonth(), a.getDate() - 1), start);
+export function analyze(list, today, which) {
+  let [a, b] = span(today);
+  if (which) [a, b] = span(new Date(a.getFullYear(), a.getMonth(), 0));
+  const [pa, pb] = span(new Date(a.getFullYear(), a.getMonth(), 0));
   const end = which ? b : new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const days = Math.round((end - a) / 864e5);
   let pe = which ? pb : new Date(pa.getFullYear(), pa.getMonth(), pa.getDate() + days);
@@ -380,8 +399,8 @@ export function ui(z, x) {
       }) }, 'g'));
   };
 
-  const Stats = ({ list, today, startDay }) => {
-    const [which, setWhich] = x.useState(0), a = analyze(list, today, startDay, which), diff = a.spent - a.prevSpent;
+  const Stats = ({ list, today }) => {
+    const [which, setWhich] = x.useState(0), a = analyze(list, today, which), diff = a.spent - a.prevSpent;
     const row = (k, l, v, c = '') => h('div', { key: k, className: 'flex items-center justify-between gap-2 text-xs' },
       z.jsx('span', { className: 'truncate theme-text-secondary', children: l }, 'l'), z.jsx('span', { className: `font-bold num-tabular shrink-0 ${c || 'theme-text-primary'}`, children: v }, 'v'));
     const box = (k, t, c) => h('div', { key: k, className: 'pt-3 border-t border-[var(--card-border)] space-y-2' }, z.jsx('p', { className: 'text-xs font-bold theme-text-primary', children: t }, 't'), ...c);
