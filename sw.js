@@ -1,11 +1,13 @@
-const CACHE_NAME = 'pocketbudget-pwa-v10-safe';
+const CACHE_NAME = 'pocketbudget-pwa-v11-onepage';
 const FILES = [
   "./",
   "./manifest.webmanifest",
   "./favicon.svg",
   "./assets/index-D7ErhQre.js",
   "./assets/pb-logic.js",
+  "./assets/pb-views.js",
   "./assets/index-DtLa80yX.css",
+  "./assets/pb.css",
   "./assets/src-Dm_TZno2.js",
   "./assets/web-B6Kv2RN2.js",
   "./icons/apple-touch-icon.png",

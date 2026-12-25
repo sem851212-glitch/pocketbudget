@@ -375,10 +375,10 @@ const group = (l, f) => {
   for (const e of l) { const k = f(e) || '미지정', v = m.get(k) || { name: k, sum: 0, count: 0 }; v.sum += e.amount; v.count++; m.set(k, v); }
   return [...m.values()].sort((a, b) => b.sum - a.sum);
 };
-/** which 0=이번 달(오늘까지, 지난달 같은 일수와 비교), 1=지난달(한 달 전체끼리 비교) */
+/** which 0=이번 달(오늘까지, 지난달 같은 일수와 비교), n=n달 전(한 달 전체끼리 비교) */
 export function analyze(list, today, which) {
   let [a, b] = span(today);
-  if (which) [a, b] = span(new Date(a.getFullYear(), a.getMonth(), 0));
+  if (which) [a, b] = span(new Date(a.getFullYear(), a.getMonth() - which, 1));
   const [pa, pb] = span(new Date(a.getFullYear(), a.getMonth(), 0));
   const end = which ? b : new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const days = Math.round((end - a) / 864e5);
@@ -401,72 +401,3 @@ export function analyze(list, today, which) {
 const TAB = 'pocketbudget_last_tab_v1';
 export function lastTab() { try { const t = localStorage.getItem(TAB); return ['photo', 'sms', 'manual'].includes(t) ? t : 'manual'; } catch { return 'manual'; } }
 export function saveTab(t) { try { localStorage.setItem(TAB, t); } catch {} }
-
-// ---------------------------------------------------------------- 화면 조각
-export function ui(z, x) {
-  const h = (type, props, ...c) => z.jsxs(type, { ...props, children: c });
-
-  const Frequent = ({ typed, type, today, onPick }) => {
-    const list = frequent(typed, type, today);
-    if (!list.length) return null;
-    return h('div', { id: 'frequent-entries', className: 'flex items-center gap-1.5 overflow-x-auto pb-0.5 mt-2' },
-      ...list.map((e) => z.jsx('button', { type: 'button', onClick: () => onPick(e), className: 'px-2.5 py-1 rounded-xl theme-subtle border text-xs font-semibold hover:opacity-85 shrink-0', children: `${e.merchant} ${won(e.amount)}` }, e.id)));
-  };
-
-  const MonthlyToggle = ({ on, onChange }) => h('button', {
-    id: 'toggle-monthly', type: 'button', role: 'switch', 'aria-checked': on, onClick: onChange,
-    className: `w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl border text-xs font-bold ${on ? 'theme-accent-soft' : 'theme-subtle theme-text-secondary'}`,
-  }, z.jsx('span', { children: '🔁 매달 반복 (월세·구독·월급)' }, 'a'), z.jsx('span', { children: on ? '켜짐' : '꺼짐' }, 'b'));
-
-  const MonthlyCard = ({ list, today, onAdd }) => {
-    const [skips, setSkips] = x.useState(readSkips), due = dueMonthly(list, today, skips);
-    if (!due.length) return null;
-    const btn = 'py-2 px-3 rounded-xl text-xs font-bold ';
-    return h('section', { id: 'monthly-card', className: 'rounded-3xl theme-card p-4 shadow-sm space-y-3' },
-      z.jsx('p', { className: 'text-xs font-bold theme-text-primary', children: `🔁 매달 반복 ${due.length}건이 이번 달에 아직 없어요` }, 't'),
-      z.jsx('div', { className: 'space-y-2', children: due.map((d) => h('div', { key: d.key, className: 'flex items-center justify-between gap-2 text-xs theme-text-secondary' },
-        z.jsx('span', { className: 'truncate', children: `${+d.entry.date.slice(8)}일 · ${d.entry.merchant}` }, 'm'),
-        z.jsx('span', { className: 'font-bold num-tabular shrink-0', children: `${d.entry.type === 'income' ? '+' : ''}${won(d.entry.amount)}` }, 'w'))) }, 'l'),
-      h('div', { key: 'b', className: 'flex items-center gap-2' },
-        z.jsx('button', { id: 'btn-monthly-add', type: 'button', className: `${btn}theme-accent-btn flex-1`, onClick: () => onAdd(due.map((d) => d.entry)), children: '이번 달에 기록하기' }, '1'),
-        z.jsx('button', { id: 'btn-monthly-skip', type: 'button', className: `${btn}theme-muted`, onClick: () => setSkips(skipMonth(due.map((d) => d.key), today)), children: '이번 달은 건너뛰기' }, '2')));
-  };
-
-  const short = (n) => (n >= 1e8 ? `${+(n / 1e8).toFixed(1)}억` : n >= 1e4 ? `${+(n / 1e4).toFixed(n >= 1e5 ? 0 : 1)}만` : n.toLocaleString('ko-KR'));
-  const Calendar = ({ items, startKey, endKey, todayKey, selected, onSelect }) => {
-    const sum = new Map();
-    for (const e of items) { const v = sum.get(e.date) || [0, 0]; v[e.type === 'income' ? 1 : 0] += e.amount; sum.set(e.date, v); }
-    const [y, m, d] = startKey.split('-').map(Number), first = new Date(y, m - 1, d), cells = Array.from({ length: first.getDay() }, () => null);
-    for (let i = 0; ; i++) { const k = key(new Date(y, m - 1, d + i)); if (k > endKey) break; cells.push(k); }
-    const grid = { display: 'grid', gridTemplateColumns: 'repeat(7,minmax(0,1fr))', gap: '2px' };
-    return h('div', { id: 'history-calendar', className: 'p-3 rounded-2xl theme-subtle border space-y-2' },
-      z.jsx('div', { style: grid, children: [...'일월화수목금토'].map((w) => z.jsx('span', { className: 'text-[10px] theme-text-muted text-center', children: w }, w)) }, 'w'),
-      z.jsx('div', { style: grid, children: cells.map((k, i) => {
-        if (!k) return z.jsx('span', {}, `e${i}`);
-        const v = sum.get(k) || [0, 0], on = selected === k;
-        return h('button', { key: k, id: `cal-${k}`, type: 'button', 'aria-pressed': on, 'aria-label': `${+k.slice(5, 7)}월 ${+k.slice(8)}일 지출 ${won(v[0])}${v[1] ? ` 수입 ${won(v[1])}` : ''}`, onClick: () => onSelect(on ? null : k), className: `rounded-xl text-center ${on ? 'theme-accent-btn' : k === todayKey ? 'theme-accent-soft' : ''}`, style: { minHeight: 46, padding: '3px 0', overflow: 'hidden' } },
-          z.jsx('span', { className: 'block text-xs font-bold num-tabular', children: +k.slice(8) }, 'd'),
-          z.jsx('span', { className: 'block num-tabular', style: { fontSize: 9, lineHeight: '12px' }, children: v[0] ? short(v[0]) : '\u00a0' }, 'x'),
-          z.jsx('span', { className: `block num-tabular ${on ? '' : 'text-emerald-600'}`, style: { fontSize: 9, lineHeight: '12px' }, children: v[1] ? `+${short(v[1])}` : '\u00a0' }, 'i'));
-      }) }, 'g'));
-  };
-
-  const Stats = ({ list, today }) => {
-    const [which, setWhich] = x.useState(0), a = analyze(list, today, which), diff = a.spent - a.prevSpent;
-    const row = (k, l, v, c = '') => h('div', { key: k, className: 'flex items-center justify-between gap-2 text-xs' },
-      z.jsx('span', { className: 'truncate theme-text-secondary', children: l }, 'l'), z.jsx('span', { className: `font-bold num-tabular shrink-0 ${c || 'theme-text-primary'}`, children: v }, 'v'));
-    const box = (k, t, c) => h('div', { key: k, className: 'pt-3 border-t border-[var(--card-border)] space-y-2' }, z.jsx('p', { className: 'text-xs font-bold theme-text-primary', children: t }, 't'), ...c);
-    return h('section', { id: 'stats-card', className: 'rounded-3xl theme-card p-5 shadow-sm space-y-3' },
-      z.jsx('div', { className: 'grid grid-cols-2 gap-1 p-1 theme-muted rounded-2xl', children: ['이번 달', '지난달'].map((t, i) => z.jsx('button', { id: `stats-${i}`, type: 'button', 'aria-pressed': which === i, onClick: () => setWhich(i), className: `py-2 rounded-xl text-xs font-bold ${which === i ? 'theme-card theme-text-primary shadow-sm' : 'theme-text-muted'}`, children: t }, i)) }, 'g'),
-      h('div', { key: 's' },
-        z.jsx('p', { className: 'text-[11px] theme-text-muted', children: `쓴 돈 · ${a.range}` }, 'r'),
-        z.jsx('p', { id: 'stats-spent', className: 'text-lg font-extrabold theme-text-primary num-tabular', children: won(a.spent) }, 'v'),
-        z.jsx('p', { id: 'stats-diff', className: `text-xs font-bold ${!a.hasPrev || !diff ? 'theme-text-muted' : diff > 0 ? 'text-rose-500' : 'text-emerald-600'}`, children: !a.hasPrev ? '비교할 이전 달 기록이 아직 없어요' : !diff ? `${a.prevRange}과 똑같이 썼어요` : `${a.prevRange}보다 ${won(Math.abs(diff))} ${diff > 0 ? '더' : '덜'} 썼어요` }, 'd')),
-      h('div', { key: 'n', className: 'space-y-2' }, row('p', '하루 평균 지출', won(a.perDay)), row('i', '들어온 돈', won(a.income))),
-      a.hasPrev && a.changes.length > 0 && box('c', '가장 많이 달라진 분류', a.changes.map((c) => row(c.name, c.name, `${c.diff > 0 ? '+' : '-'}${won(Math.abs(c.diff))}`, c.diff > 0 ? 'text-rose-500' : 'text-emerald-600'))),
-      a.payments.length > 0 && box('m', '결제 수단별', a.payments.map((v) => row(v.name, `${v.name} · ${v.count}건`, won(v.sum)))),
-      a.shops.length > 0 && box('t', '많이 쓴 곳', a.shops.map((v) => row(v.name, `${v.name} · ${v.count}건`, won(v.sum)))));
-  };
-  const More = ({ left, onMore }) => h('button', { id: 'btn-history-more', type: 'button', onClick: onMore, className: 'w-full py-3 rounded-2xl theme-muted text-xs font-bold hover:opacity-85' }, `이전 내역 더 보기 (${left}일 남음)`);
-  return { More, Frequent, MonthlyToggle, MonthlyCard, Calendar, Stats };
-}
