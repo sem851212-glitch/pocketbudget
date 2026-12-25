@@ -320,7 +320,7 @@ export async function scan(file, today, onStep) {
   try { out = await call({ width: im.width, height: im.height, buffer: im.data.buffer }, [im.data.buffer], onStep); } catch (e) {
     if (token !== job) return null;
     console.warn('photo', e.message);
-    throw new Error(e.message === '시간 초과' ? '사진을 읽는 데 너무 오래 걸려 멈췄어요. 다시 해 보거나 금액을 직접 적어 주세요.' : '사진 인식을 시작하지 못했어요. 앱을 완전히 닫았다가 다시 열어 보세요. 급하면 직접 입력으로 적을 수 있어요.');
+    throw new Error(e.message === '시간 초과' ? '사진을 읽는 데 너무 오래 걸려 멈췄어요. 다시 해 보거나 금액을 직접 적어 주세요.' : '사진 인식을 시작하지 못했어요. 앱을 완전히 닫았다가 다시 열어 보세요. 급하면 [직접 적기]를 눌러 적으세요.');
   }
   if (token !== job) return null;
   if (out.lines.length < 3) throw new Error('글자를 찾지 못했어요. 밝은 곳에서 영수증만 화면에 꽉 차게 다시 찍어 주세요.');
