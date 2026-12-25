@@ -125,14 +125,55 @@ export function categorize(merchant, text, type, cats, isCancel) {
   const other = pick('기타') || names[0] || '기타';
   for (const s of [merchant.toLowerCase(), String(text || '').toLowerCase()]) {
     if (!s) continue;
-    const own = names.find((n) => n.length >= 2 && s.includes(n.toLowerCase()) && n !== '기타');
-    if (own) return own;
-    const pet = names.find((n) => /반려|강아지|고양이/.test(n));
-    if (pet && /펫|동물병원|강아지|고양이|애견/.test(s)) return pet;
-    const r = RULES.find(([k]) => hit(s, k));
-    if (r) return pick(r[1]) || other;
+    const found = byShop(s, names, pick, other);
+    if (found) return found;
   }
   return other;
+}
+function byShop(s, names, pick, other) {
+  const own = names.find((n) => n.length >= 2 && s.includes(n.toLowerCase()) && n !== '기타');
+  if (own) return own;
+  const pet = names.find((n) => /반려|강아지|고양이/.test(n));
+  if (pet && /펫|동물병원|강아지|고양이|애견/.test(s)) return pet;
+  const r = RULES.find(([k]) => hit(s, k));
+  return r ? pick(r[1]) || other : null;
+}
+
+// 손으로 적을 때 쓰는 일상 낱말. 문자·영수증 해석에는 쓰지 않습니다(긴 글에서 엉뚱하게 걸릴 수 있어서).
+// 한 글자 낱말은 그 낱말만 따로 적었을 때만 봅니다("약"은 되고 "약속"은 안 됨).
+const TYPED = [
+  [['식비'], '밥 술 떡 점심 저녁 아침 브런치 식사 밥값 도시락 라면 회식 외식 배달 맥주 소주 와인 안주 술집 이자카야 샐러드 햄버거 파스타 돈가스'],
+  [['카페', '간식', '식비'], '빵 간식 빵집 케이크 라떼 아메리카노 음료 과자 젤리 초콜릿 빙수'],
+  [['교통'], '주유 기름값 교통카드 교통비 기차 비행기 항공권 톨비 통행료 전철 세차 타이어'],
+  [['쇼핑'], '옷 책 신발 운동화 가방 화장품 선물 서점 바지 티셔츠'],
+  [['생활', '마트'], '장보기 생필품 휴지 화장지 물티슈 세제 샴푸 치약 칫솔 시장 과일 채소 계란 우유'],
+  [['의료', '건강'], '약 감기약 약값 영양제 진료 진료비 헬스장 건강검진 치료 운동'],
+  [['주거', '고정', '기타'], '월세 전세 관리비 전기세 전기요금 수도세 수도요금 가스비 가스요금'],
+  [['통신', '고정', '기타'], '통신비 휴대폰요금 핸드폰요금 폰요금 인터넷요금 알뜰폰'],
+  [['구독', '문화', '취미', '여가', '기타'], '넷플릭스 유튜브 티빙 웨이브 디즈니플러스 구독 구독료 영화 노래방 pc방 게임 공연 콘서트'],
+  [['교육', '학원', '기타'], '학원 학원비 등록금 수강료 교재'],
+  [['경조', '기타'], '축의금 조의금 부의금 경조사'],
+  [['미용', '뷰티', '기타'], '미용실 이발 헤어컷 네일'],
+  [['보험', '세금', '금융', '기타'], '보험 보험료 세금 대출 대출이자 과태료 회비 기부'],
+].flatMap(([to, w]) => w.split(' ').map((k) => [k, to])).sort((a, b) => b[0].length - a[0].length);
+
+/** 쓴 곳을 적는 동안 분류를 미리 골라 줍니다. 모르면 null(지금 고른 분류를 그대로 둠). */
+export function suggestCategory(merchant, type, cats) {
+  const names = cats.filter((c) => c.kind === type || c.kind === 'both').map((c) => c.name), s = String(merchant || '').trim().toLowerCase();
+  const pick = (part) => names.find((n) => n === part) || names.find((n) => n.includes(part)), past = lastSame(merchant, type);
+  if (!s) return null;
+  if (past && names.includes(past.category)) return past.category;
+  if (type === 'income') {
+    if (/환불|취소|페이백|캐시백/.test(s)) return names.find(isRefund) || null;
+    if (/당근|중고|부수입|알바|배당|이자|정산/.test(s)) return pick('부수입') || null;
+    return /월급|급여|용돈|보너스|상여|세뱃돈/.test(s) ? pick('급여') || pick('용돈') || null : null;
+  }
+  const shop = byShop(s, names, pick, pick('기타') || names[0]);
+  if (shop) return shop;
+  const words = s.split(/[\s·,/]+/), t = TYPED.find(([k]) => (k.length === 1 ? words.includes(k) : s.includes(k)));
+  if (!t) return null;
+  for (const part of t[1]) { const n = pick(part); if (n) return n; }
+  return null;
 }
 
 // ---------------------------------------------------------------- 결제수단
@@ -316,6 +357,26 @@ export function saveFailed() {
   warned = true;
   setTimeout(() => window.alert('방금 바꾼 내용을 이 기기에 저장하지 못했어요. 저장 공간이 부족할 수 있어요.\n\n앱을 닫기 전에 [백업]에서 백업 파일을 저장해 주세요.'), 0);
 }
+/** 아이폰·아이패드. 요즘 아이패드는 자기를 맥이라고 알려서 터치 여부도 봅니다. */
+export const isApple = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+/** 엑셀(CSV) 저장. 아이폰은 홈 화면 앱에서 내려받기가 확실하지 않아 공유창('파일에 저장')으로 보냅니다. false=취소 */
+export async function saveCsv(blob, name) {
+  if (isApple() && typeof navigator.share === 'function') {
+    try {
+      const file = new File([blob], name, { type: 'text/csv' });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return true; }
+    } catch (e) { if (e && e.name === 'AbortError') return false; }
+  }
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  releaseLater(url);
+  return true;
+}
+/** 달력에서 고른 날짜로 기록창을 엽니다. 한 번 쓰면 비워져 다음에는 다시 오늘로 시작합니다. */
+let start = null;
+export function startAt(k) { start = k; }
+export function takeStart(today) { const k = start; start = null; return k && validDate(k) ? k : today; }
 /** 내려받기가 끝나기 전에 파일이 사라지지 않게 천천히 정리합니다. */
 export const releaseLater = (url) => setTimeout(() => URL.revokeObjectURL(url), 60000);
 
@@ -385,15 +446,17 @@ export function analyze(list, today, which) {
   let pe = which ? pb : new Date(pa.getFullYear(), pa.getMonth(), pa.getDate() + days);
   if (pe > pb) pe = pb;
   const cut = (x, y) => list.filter((e) => e.date >= key(x) && e.date <= key(y));
-  const all = cut(a, end), out = all.filter((e) => e.type !== 'income'), prev = cut(pa, pe).filter((e) => e.type !== 'income');
+  // 쓴 돈·들어온 돈은 앞날짜로 적어 둔 기록까지 첫 화면과 똑같이 세고, 지난달 비교와 하루 평균은 오늘까지만 셉니다.
+  const month = cut(a, b), whole = month.filter((e) => e.type !== 'income'), ahead = month.some((e) => e.date > key(end));
+  const out = cut(a, end).filter((e) => e.type !== 'income'), prev = cut(pa, pe).filter((e) => e.type !== 'income');
   const was = new Map(group(prev, (e) => e.category).map((v) => [v.name, v.sum])), is = new Map(group(out, (e) => e.category).map((v) => [v.name, v.sum]));
   const changes = [...new Set([...was.keys(), ...is.keys()])].map((name) => ({ name, diff: (is.get(name) || 0) - (was.get(name) || 0) }))
     .filter((v) => v.diff).sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff)).slice(0, 3);
   const md = (d) => `${d.getMonth() + 1}.${d.getDate()}`;
   return {
-    range: `${md(a)}~${md(end)}`, prevRange: `${md(pa)}~${md(pe)}`, spent: total(out), prevSpent: total(prev), hasPrev: prev.length > 0,
-    income: total(all.filter((e) => e.type === 'income')), perDay: Math.round(total(out) / (days + 1)), changes,
-    payments: group(out, (e) => e.paymentMethod), shops: group(out, (e) => e.merchant).slice(0, 5),
+    range: `${md(a)}~${md(ahead ? b : end)}`, prevRange: `${md(pa)}~${md(pe)}`, spent: total(whole), soFar: total(out), prevSpent: total(prev), hasPrev: prev.length > 0,
+    income: total(month.filter((e) => e.type === 'income')), perDay: Math.round(total(out) / (days + 1)), changes,
+    payments: group(whole, (e) => e.paymentMethod), shops: group(whole, (e) => e.merchant).slice(0, 5),
   };
 }
 

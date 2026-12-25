@@ -46,7 +46,7 @@ html,body{overscroll-behavior:none}
 .pb-pager{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;flex:none;white-space:nowrap}
 .pb-rows{flex:none;display:flex;flex-direction:column}.pb-rows.grow{flex:1 1 0;min-height:114px;overflow:hidden}
 .pb-row{height:38px;flex:none;width:100%;display:flex;align-items:center;gap:8px;text-align:left;border-top:1px solid var(--card-border)!important}
-.pb-emoji{width:24px;text-align:center;font-size:16px;flex:none}
+.pb-emoji{overflow:hidden;white-space:nowrap;width:24px;text-align:center;font-size:16px;flex:none}
 .pb-two{flex:1;min-width:0;display:flex;flex-direction:column}.pb-two b{font-size:13px;line-height:17px;font-weight:700}.pb-two small{font-size:10.5px;line-height:14px;color:var(--text-muted)}.pb-two>*{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pb-row strong{font-size:13px;font-weight:800;white-space:nowrap}
 .pb-empty{padding:14px 8px;text-align:center;font-size:12px;line-height:1.6;color:var(--text-muted)}.pb-empty b,.pb-empty small{display:block;margin:6px 0}
@@ -75,7 +75,7 @@ html,body{overscroll-behavior:none}
 .pb-chip.on{background:var(--accent-soft);border-color:var(--accent)!important;color:var(--accent-text)!important}
 .pb-chip.wide{display:flex;justify-content:space-between;align-items:center;width:100%}.pb-cols4 .pb-chip{padding:0 3px!important;font-size:11px!important}
 .pb-chip.left{text-align:left;display:flex;align-items:center;gap:4px;padding:0 6px!important;font-size:11px!important}.pb-chip small{font-size:9px;color:var(--text-muted);margin-left:auto}
-.pb-cut{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.pb-x{width:28px;height:30px;margin-right:-6px!important;flex:none;color:var(--text-muted)}
+.pb-cut{flex:1;text-align:left;min-width:0;overflow:hidden;text-overflow:ellipsis}.pb-x{width:28px;height:30px;margin-right:-6px!important;flex:none;color:var(--text-muted)}
 .pb-swatch{width:8px;height:8px;border-radius:9px;flex:none}
 .pb-pick{height:42px;padding:0 2px!important;border-radius:11px;border:1px solid var(--card-border)!important;background:var(--card-bg);display:flex;flex-direction:column;align-items:center;justify-content:center}.pb-pick span{font-size:15px;line-height:19px}.pb-pick small{font-size:10.5px;line-height:14px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pb-pick.on{background:var(--accent-hover);color:var(--accent-fg);font-weight:700}
@@ -93,7 +93,25 @@ html,body{overscroll-behavior:none}
 .pb-report{display:flex;flex-direction:column;gap:7px}.pb-lead{border-radius:13px;padding:9px 11px;background:#0f172a;color:#fff;display:flex;flex-direction:column;gap:4px;font-size:12px}.pb-lead .pb-say{color:#fff;font-size:12.5px;font-weight:600}.pb-lead b{color:#6ee7b7;font-size:15px}
 .pb-dots{display:flex;justify-content:space-between}.pb-dots button{width:26px;height:28px;border-radius:8px;font-size:15px;display:flex;align-items:center;justify-content:center}.pb-dots button.on{background:var(--accent-soft);box-shadow:inset 0 0 0 1.5px var(--accent)}.pb-dots i{width:17px;height:17px;border-radius:99px}
 .pb-shot{width:84px;height:84px;object-fit:cover;border-radius:14px;margin:0 auto}
+.pb-dim.mid{align-items:center;padding:16px 16px max(16px,env(safe-area-inset-bottom,0px))}.pb-pop{max-width:380px;border-radius:20px;padding-top:0}.pb-pop .pb-sheet-body{padding-bottom:12px}
+.pb-help{display:flex;gap:8px;align-items:flex-start}.pb-help b,.pb-help small{display:block}.pb-help b{font-size:13px}.pb-help small{font-size:12px;line-height:1.45;color:var(--text-secondary)}
+.pb-auto{font-style:normal;font-weight:600;color:var(--accent-text)}
+.pb-toast{position:fixed;z-index:40;left:16px;right:16px;bottom:calc(66px + env(safe-area-inset-bottom,0px));margin:0 auto;max-width:360px;padding:11px 14px;border-radius:14px;background:#0f172a;color:#fff;border:1px solid #ffffff2e;font-size:13px;font-weight:600;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+/* 버튼을 길게 눌러도 글자가 선택되지 않게, 누르는 순간 살짝 흐려지게 */
+.pb-shell button,.pb-shell label.pb-save{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.pb-shell button:active:not(:disabled){opacity:.6}
 @media (max-width:374px){.pb-page{padding-left:10px;padding-right:10px}.pb-card b{font-size:14px}.pb-info{font-size:11.5px}}
 /* 낮은 화면(작은 폰, 사파리 주소창이 보일 때): 칸 높이를 조금씩 줄여 한 페이지에 맞춥니다. */
 @media (max-height:660px){.pb-sheet-body,.pb-form{gap:5px}.pb-sheet-body{padding-top:6px;padding-bottom:max(6px,env(safe-area-inset-bottom,0px))}.pb-sheet-head{padding:4px 12px}.pb-in-box{height:33px}.pb-chip{min-height:29px}.pb-chips.one{height:29px}.pb-pick{height:38px}.pb-save{min-height:38px}.pb-line .pb-btn{min-height:33px}.pb-box{padding:6px 9px;gap:4px}.pb-sheet-body>.pb-year{flex-basis:130px}}
 @media (max-height:600px){.pb-sheet-body,.pb-form{gap:4px}.pb-seg button{min-height:26px}.pb-in-box{height:30px}.pb-chip{min-height:26px}.pb-chips.one{height:26px}.pb-pick{height:35px}.pb-pick span{font-size:13px;line-height:17px}.pb-pick small{line-height:13px}.pb-save{min-height:36px}.pb-line .pb-btn{min-height:30px}.pb-sq{width:32px;height:30px}.pb-list-head{height:32px}.pb-list-head.slim{height:19px}.pb-field{gap:1px}.pb-field>small{line-height:14px}.pb-dots button{height:25px}.pb-kpi{padding:3px 9px}.pb-page{gap:5px}.pb-cat{height:39px}.pb-nav{height:48px}.pb-x{height:26px}}
+/* 큰 글씨: 아이폰 13 홈 화면 앱처럼 세로가 넉넉할 때. pb-views.js의 roomy()와 조건이 같아야 합니다. */
+@media (min-height:760px) and (min-width:355px){
+.pb-page{gap:7px;font-size:13px}.pb-head{min-height:40px}.pb-head b{font-size:17px}.pb-head small{font-size:12px}.pb-sq{width:40px;height:40px}.pb-btn{min-height:38px;font-size:13px!important}
+.pb-card{padding:7px 9px!important}.pb-card small{font-size:11.5px}.pb-card b{font-size:17px}.pb-info{font-size:13px}.pb-info small{font-size:11px}.pb-tip-text{font-size:12.5px}.pb-tip>b{font-size:12px}
+.pb-cat{height:47px}.pb-cat small{font-size:11.5px}.pb-cat b{font-size:13px}.pb-wd{font-size:11px}.pb-day b{font-size:13px}.pb-day i{font-size:10.5px}
+.pb-list-head{height:42px}.pb-list-head.slim{height:26px}.pb-list-head.slim .pb-sq{height:28px}.pb-total b{font-size:13.5px}.pb-total small{font-size:12px}.pb-pager{font-size:12px}
+.pb-row{height:44px}.pb-emoji{width:26px;font-size:18px}.pb-two b{font-size:14px;line-height:19px}.pb-two small{font-size:11.5px;line-height:15px}.pb-row strong{font-size:14px}
+.pb-nav{height:58px}.pb-nav button{font-size:12px}.pb-nav button>span{font-size:21px;line-height:25px}.pb-nav .pb-add>span{width:50px;height:31px}
+.pb-sheet{font-size:13px}.pb-sheet-head h2{font-size:17px}.pb-sheet-body,.pb-form{gap:9px}.pb-seg button{min-height:36px;font-size:13px}.pb-in-box{height:44px;font-size:16px!important}.pb-in-box.big{font-size:19px!important}.pb-cols3 .pb-in-box{font-size:14.5px!important}.pb-cap .pb-in-box{width:96px;font-size:14px!important;padding:0 8px!important}
+.pb-field>small,.pb-list-head>small{font-size:12.5px}.pb-chip{min-height:38px;font-size:13px!important}.pb-chips.one{height:38px}.pb-cols4 .pb-chip,.pb-chip.left{font-size:12px!important}.pb-line .pb-btn{min-height:44px}
+.pb-pick{height:52px}.pb-pick span{font-size:18px;line-height:23px}.pb-pick small{font-size:11.5px;line-height:15px}.pb-save{min-height:48px;font-size:15px!important}.pb-link{font-size:12.5px!important}
+.pb-msg,.pb-say,.pb-box>p:not(.pb-say){font-size:12.5px}.pb-box h3{font-size:13.5px}.pb-kpi small{font-size:11.5px}.pb-kpi b{font-size:16px}.pb-cap span{font-size:12.5px}.pb-empty{font-size:13px}.pb-help b{font-size:14.5px}.pb-help small{font-size:13px}.pb-bars small{font-size:10.5px}}
