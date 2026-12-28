@@ -62,19 +62,125 @@ export function fixDate(k) {
   const m = /^(\d{4})-(0[1-9]|1[0-2])-\d{2}$/.exec(k);
   return key(m && +m[1] >= 1900 ? new Date(+m[1], +m[2], 0) : new Date());
 }
-/** 예전의 '월 시작일' 설정은 쓰지 않습니다. 한 달은 언제나 1일부터 말일까지입니다. */
+// ---------------------------------------------------------------- 예산 기간
+// 기본은 달력의 한 달(1일~말일)입니다. budgets.period = { payDay: 급여일(31=말일), weekend: 주말이면 앞선 금요일부터, ranges: [{ from, to }] 직접 정한 기간 }
+// 기간은 빈 날이나 겹치는 날 없이 이어집니다. 직접 정한 기간의 시작·끝과 15일 안쪽에 있는 급여일은 그쪽으로 옮겨진 것으로 봅니다.
+const NEAR = 15, dayAt = (k, n = 0) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d + n); }, move = (k, n) => key(dayAt(k, n));
+const gap = (a, b) => Math.round((dayAt(b) - dayAt(a)) / 864e5);
+export function readPlan(p) {
+  const day = Number.isInteger(p?.payDay) && p.payDay >= 1 && p.payDay <= 31 ? p.payDay : 1, ranges = [];
+  for (const r of (Array.isArray(p?.ranges) ? p.ranges : []).filter((v) => v && validDate(v.from) && validDate(v.to) && v.from <= v.to && gap(v.from, v.to) <= 366).sort((a, b) => a.from.localeCompare(b.from)))
+    if (!ranges.length || ranges[ranges.length - 1].to < r.from) ranges.push({ from: r.from, to: r.to });
+  return { payDay: day, weekend: !!p?.weekend, ranges };
+}
+const plain = (p) => p.payDay === 1 && !p.weekend && !p.ranges.length;
+/** 그 달의 급여일(말일보다 크면 말일, 주말이면 금요일) */
+function payday(p, y, m) {
+  const d = new Date(y, m, Math.min(p.payDay, new Date(y, m + 1, 0).getDate())), w = d.getDay();
+  if (p.weekend && (w === 6 || w === 0)) d.setDate(d.getDate() - (w === 6 ? 1 : 2));
+  return key(d);
+}
+function starts(p, at) {
+  const [y, m] = at.split('-').map(Number), edges = new Set(), out = [];
+  for (const r of p.ranges) { edges.add(r.from); edges.add(move(r.to, 1)); }
+  for (let i = -14; i <= 14; i++) {
+    const k = payday(p, y, m - 1 + i);
+    if (!edges.has(k) && !p.ranges.some((r) => k > r.from && k <= r.to) && ![...edges].some((e) => Math.abs(gap(e, k)) < NEAR)) out.push(k);
+  }
+  return [...out, ...edges].sort();
+}
+let plan0 = readPlan(), nowCal = true;
+/** 화면을 그리기 전에 지금 예산의 기간 규칙을 알려 둡니다. */
+export function setPeriod(b, today) { plan0 = readPlan(b?.period); nowCal = period(today).cal; }
+const dot = (d, y) => `${y ? `${d.getFullYear()}.` : ''}${d.getMonth() + 1}.${d.getDate()}`;
+export function period(date = new Date(), plan) {
+  const p = plan && typeof plan === 'object' ? finalPlan(plan, date) : plan0, at = key(date);
+  let a, b;
+  if (plain(p)) { a = new Date(date.getFullYear(), date.getMonth(), 1); b = new Date(date.getFullYear(), date.getMonth() + 1, 0); }
+  else { const l = starts(p, at), i = l.findIndex((k) => k > at); a = dayAt(l[i - 1]); b = dayAt(l[i], -1); }
+  const cal = a.getDate() === 1 && a.getMonth() === b.getMonth() && b.getDate() === new Date(b.getFullYear(), b.getMonth() + 1, 0).getDate(), from = key(a), to = key(b);
+  return { startDate: a, endDate: b, startKey: from, endKey: to, daysInMonth: gap(from, to) + 1, remainingDays: Math.max(1, gap(at, to) + 1), monthStartDay: 1, cal,
+    label: cal ? `${a.getFullYear()}년 ${a.getMonth() + 1}월` : `${dot(a, true)} ~ ${dot(b, a.getFullYear() !== b.getFullYear())}`, short: cal ? `${a.getMonth() + 1}월` : `${dot(a)} ~ ${dot(b)}` };
+}
+/** 오늘이 든 기간에서 n번째 앞(-)·뒤(+) 기간의 날짜 하나 */
+export function shift(today, n) {
+  let p = period(today);
+  for (let i = Math.abs(n); i > 0; i--) p = period(dayAt(n < 0 ? p.startKey : p.endKey, n < 0 ? -1 : 1));
+  return p.startDate;
+}
+/** 그 날짜가 든 기간이 지금 기간에서 몇 번째인지 */
+export function stepsTo(today, date) {
+  const at = key(date); let p = period(today), n = 0;
+  while (at < p.startKey) { p = period(dayAt(p.startKey, -1)); n--; }
+  while (at > p.endKey) { p = period(dayAt(p.endKey, 1)); n++; }
+  return n;
+}
+/** 달력의 한 달이 아니면 '이번 달' 대신 '이번 기간'이라고 부릅니다. */
+export function term(t, cal = nowCal) {
+  return cal || typeof t !== 'string' ? t : t.replace(/이번 달 말까지/g, '이번 기간이 끝날 때까지').replace(/월말에/g, '기간이 끝나기 전에').replace(/이번 달로/g, '이번 기간으로').replace(/(이번|다음) 달/g, '$1 기간').replace(/지난달/g, '지난 기간').replace(/그 앞 달/g, '그 앞 기간').replace(/이 달에는/g, '이 기간에는').replace(/이전 달/g, '이전 기간').replace(/한 달/g, '이번 기간');
+}
+/** 이번 기간이 며칠째인지 (0~1) */
+const passed = (today) => { const p = period(today); return (gap(p.startKey, key(today)) + 1) / p.daysInMonth; };
+/** from에 시작하면 다음 급여일 전날까지 */
+export function endFrom(plan, from) {
+  const p = readPlan(plan), [y, m] = from.split('-').map(Number);
+  for (let i = 0; ; i++) { const k = payday(p, y, m - 1 + i); if (gap(from, k) >= NEAR) return move(k, -1); }
+}
+/** 직접 정한 기간을 넣고, 겹치거나 짧게 끊기는 앞뒤 기간을 맞춥니다. */
+function withRange(p, from, to) {
+  const out = [];
+  for (const r of p.ranges) {
+    let { from: a, to: b } = r;
+    if (a >= from && b <= to) continue;
+    if (a < from) { if (b >= from || gap(b, from) - 1 < NEAR) b = move(from, -1); }
+    else if (a <= to || gap(to, a) - 1 < NEAR) a = move(to, 1);
+    if (a <= b) out.push({ from: a, to: b });
+  }
+  return readPlan({ ...p, ranges: [...out, { from, to }] });
+}
+/** 설정 창에서 고치는 중인 값: { payDay, weekend, ranges, edit: { from, to } } */
+export function finalPlan(d, today) {
+  const p = readPlan(d);
+  return d.edit && !planError(d, today) && (validDate(d.edit.from) && validDate(d.edit.to)) ? withRange(p, d.edit.from, d.edit.to) : p;
+}
+export function planError(d, today) {
+  const e = d.edit; if (!e) return '';
+  if (!validDate(e.from) || !validDate(e.to)) return '시작하는 날과 끝나는 날을 모두 선택해 주세요.';
+  const t = key(today);
+  if (e.from > e.to) return '끝나는 날이 시작하는 날보다 빨라요.';
+  if (e.from > t || e.to < t) return '오늘이 들어가도록 기간을 정해 주세요.';
+  return gap(e.from, e.to) > 365 ? '기간은 1년까지 정할 수 있어요.' : '';
+}
+/** 저장할 때: 기본값이면 아무것도 남기지 않습니다. */
+export function planToSave(d, today) { const p = finalPlan(d, today); return plain(p) ? {} : { period: p }; }
+export const samePeriod = (b, d, today) => !planError(d, today) && JSON.stringify(readPlan(b.period)) === JSON.stringify(finalPlan(d, today));
+/** 급여가 정해 둔 날과 다른 날 들어왔을 때, 그날부터 새 기간을 시작할지 물어봅니다. 바꿀 것이 없으면 null */
+export function payStart(entry, b, ask, today = new Date()) {
+  const p = readPlan(b?.period), d = entry.date, t = key(today);
+  if (entry.type !== 'income' || (p.payDay === 1 && !p.weekend) || !/급여|월급|봉급/.test(entry.merchant) || !validDate(d) || d > t || gap(d, t) >= NEAR) return null;
+  const now = period(dayAt(d), p);
+  if (now.startKey === d || p.ranges.some((r) => r.from === now.startKey && gap(r.from, d) < NEAR)) return null;
+  const late = gap(now.startKey, d), early = gap(d, now.endKey) + 1;
+  if (late > 10 && early > 10) return null;
+  const from = d, to = endFrom(p, d);
+  if (to < t) return null;
+  if (!ask(`급여가 들어왔네요! 이날부터 새 예산 기간을 시작할까요?\n\n새 기간: ${dayLabel(from)} ~ ${dayLabel(to)}\n\n[확인] 새 기간 시작\n[취소] 지금 기간 그대로`)) return null;
+  return { ...b, period: withRange(p, from, to) };
+}
+
+/** 예전의 '월 시작일' 칸은 쓰지 않습니다(지금은 period를 씁니다). */
 export function calendarMonth(b) { return b && b.monthStartDay !== 1 ? { ...b, monthStartDay: 1 } : b; }
-/** 자동 연동 예산: 이번 달 날수(28~31일)에 맞춰 주간·하루 예산을 다시 나눕니다. */
+/** 자동 연동 예산: 이번 기간의 날수에 맞춰 주간·하루 예산을 다시 나눕니다. */
 export function fitBudgets(b, today) {
   const v = calendarMonth(b);
   if (v.mode !== 'auto') return fillBudget(v, today);
-  const n = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate(), weekly = Math.round(v.monthly / n * 7), daily = Math.round(v.monthly / n);
+  const n = period(today, readPlan(v.period)).daysInMonth, weekly = Math.round(v.monthly / n * 7), daily = Math.round(v.monthly / n);
   return v.weekly === weekly && v.daily === daily ? v : { ...v, weekly, daily };
 }
 /** 각각 입력: 한 칸만 적었으면 비운 칸은 그 금액으로 계산합니다(0원 예산으로 보고 '초과'라고 하지 않게). */
 export function fillBudget(b, today) {
   if (b.mode !== 'custom' || (b.monthly && b.weekly && b.daily) || !(b.monthly || b.weekly || b.daily)) return b;
-  const n = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate(), one = b.monthly ? b.monthly / n : b.weekly ? b.weekly / 7 : b.daily;
+  const n = period(today, readPlan(b.period)).daysInMonth, one = b.monthly ? b.monthly / n : b.weekly ? b.weekly / 7 : b.daily;
   return { ...b, monthly: b.monthly || Math.round(one * n), weekly: b.weekly || Math.round(one * 7), daily: b.daily || Math.round(one) };
 }
 /** 영수증 날짜: 연도 없는 날짜가 미래로 읽히면 작년으로 */
@@ -550,19 +656,20 @@ export function brief(n) {
 const PLAN = ['mode', 'monthly', 'weekly', 'daily', 'rolloverEnabled', 'incomePolicy', 'categoryLimits'];
 const plan = (b) => Object.fromEntries(PLAN.map((k) => [k, b[k]]));
 const same = (a, b) => PLAN.every((k) => (k === 'categoryLimits' ? JSON.stringify(Object.entries(a[k] || {}).sort()) === JSON.stringify(Object.entries(b[k] || {}).sort()) : (a[k] || 0) === (b[k] || 0)));
-const isMonth = (v) => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+const isMonth = (v) => typeof v === 'string' && (/^\d{4}-(0[1-9]|1[0-2])$/.test(v) || validDate(v));
+const sinceDay = (v) => (v.length === 7 ? `${v}-01` : v), untilDay = (v) => (v.length === 7 ? `${v}-31` : v);
 export const samePlan = same;
 export function keepBudget(old, next, today) {
   const { since, past } = pastBudgets(old), keep = { ...(since ? { since } : {}), ...(past ? { past } : {}) };
   if (same(old, next)) return { ...next, ...keep };
-  const m = key(today).slice(0, 7), none = !(old.monthly || old.weekly || old.daily || Object.keys(old.categoryLimits || {}).length);
-  const list = (since || '') < m && (!none || past) ? [...(past || []), { until: key(new Date(today.getFullYear(), today.getMonth(), 0)).slice(0, 7), ...(since ? { from: since } : {}), ...plan(old) }] : past;
+  const now = period(today, readPlan(next.period)), m = now.cal ? now.startKey.slice(0, 7) : now.startKey, none = !(old.monthly || old.weekly || old.daily || Object.keys(old.categoryLimits || {}).length);
+  const last = move(now.startKey, -1), list = (since ? sinceDay(since) : '') < now.startKey && (!none || past) ? [...(past || []), { until: now.cal ? last.slice(0, 7) : last, ...(since ? { from: since } : {}), ...plan(old) }] : past;
   return { ...next, since: m, ...(list ? { past: list } : {}) };
 }
-/** month('YYYY-MM')에 쓰던 예산 */
-export function budgetFor(b, month) {
-  const p = (b.past || []).find((v) => v.until >= month), from = p ? p.from : b.since;
-  if (from && month < from) return { ...b, monthly: 0, weekly: 0, daily: 0, categoryLimits: {} };
+/** 그 기간에 쓰던 예산. 급여일이 며칠 옮겨져도 흔들리지 않게 기간의 한가운데 날짜로 찾습니다. */
+export function budgetFor(b, span) {
+  const mid = move(span.startKey, Math.floor(span.daysInMonth / 2)), p = (b.past || []).find((v) => untilDay(v.until) >= mid), from = p ? p.from : b.since;
+  if (from && mid < sinceDay(from)) return { ...b, monthly: 0, weekly: 0, daily: 0, categoryLimits: {} };
   return p ? { ...b, ...plan(p) } : b;
 }
 /** 저장본·백업 파일에서 읽을 때 이상한 값은 버립니다. */
@@ -570,8 +677,8 @@ export function pastBudgets(b) {
   const n = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
   const past = (Array.isArray(b?.past) ? b.past : []).filter((v) => v && isMonth(v.until) && n(v.monthly) && n(v.weekly) && n(v.daily))
     .map((v) => ({ until: v.until, ...(isMonth(v.from) ? { from: v.from } : {}), mode: v.mode === 'custom' ? 'custom' : 'auto', monthly: Math.round(v.monthly), weekly: Math.round(v.weekly), daily: Math.round(v.daily), rolloverEnabled: !!v.rolloverEnabled, incomePolicy: policy(v.incomePolicy),
-      categoryLimits: Object.fromEntries(Object.entries(v.categoryLimits && typeof v.categoryLimits === 'object' ? v.categoryLimits : {}).filter(([, x]) => n(x))) })).sort((x, y) => x.until.localeCompare(y.until));
-  return { ...(isMonth(b?.since) ? { since: b.since } : {}), ...(past.length ? { past } : {}) };
+      categoryLimits: Object.fromEntries(Object.entries(v.categoryLimits && typeof v.categoryLimits === 'object' ? v.categoryLimits : {}).filter(([, x]) => n(x))) })).sort((x, y) => untilDay(x.until).localeCompare(untilDay(y.until))), when = readPlan(b?.period);
+  return { ...(plain(when) ? {} : { period: when }), ...(isMonth(b?.since) ? { since: b.since } : {}), ...(past.length ? { past } : {}) };
 }
 
 // ---------------------------------------------------------------- 영수증: 짐작한 금액
@@ -654,8 +761,8 @@ export function readWon(n) {
 }
 
 // ---------------------------------------------------------------- 지출 분석
-/** 그 날짜가 속한 달의 1일과 말일 (양력, 윤년 포함) */
-const span = (d) => [new Date(d.getFullYear(), d.getMonth(), 1), new Date(d.getFullYear(), d.getMonth() + 1, 0)];
+/** 그 날짜가 속한 예산 기간의 첫날과 마지막 날 */
+const span = (d) => { const p = period(d); return [p.startDate, p.endDate]; };
 const total = (l) => l.reduce((a, e) => a + e.amount, 0);
 const group = (l, f) => {
   const m = new Map();
@@ -665,8 +772,8 @@ const group = (l, f) => {
 /** which 0=이번 달(오늘까지, 지난달 같은 일수와 비교), n=n달 전(한 달 전체끼리 비교) */
 export function analyze(list, today, which) {
   let [a, b] = span(today);
-  if (which) [a, b] = span(new Date(a.getFullYear(), a.getMonth() - which, 1));
-  const [pa, pb] = span(new Date(a.getFullYear(), a.getMonth(), 0));
+  if (which) [a, b] = span(shift(today, -which));
+  const [pa, pb] = span(new Date(a.getFullYear(), a.getMonth(), a.getDate() - 1)), prevCal = period(pa).cal;
   const end = which ? b : new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const days = Math.round((end - a) / 864e5);
   let pe = which ? pb : new Date(pa.getFullYear(), pa.getMonth(), pa.getDate() + days);
@@ -678,9 +785,9 @@ export function analyze(list, today, which) {
   const was = new Map(group(prev, (e) => e.category).map((v) => [v.name, v.sum])), is = new Map(group(out, (e) => e.category).map((v) => [v.name, v.sum]));
   const changes = [...new Set([...was.keys(), ...is.keys()])].map((name) => ({ name, diff: (is.get(name) || 0) - (was.get(name) || 0) }))
     .filter((v) => v.diff).sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff)).slice(0, 3);
-  const md = (x, y) => `${x.getMonth() + 1}월 ${x.getDate()}일${+x === +y ? '' : `~${y.getDate()}일`}`;
+  const md = (x, y) => `${x.getMonth() + 1}월 ${x.getDate()}일${+x === +y ? '' : `~${x.getMonth() === y.getMonth() ? '' : `${y.getMonth() + 1}월 `}${y.getDate()}일`}`;
   return {
-    range: md(a, ahead ? b : end), prevRange: which ? md(pa, pe) : `지난달 1일${pe.getDate() > 1 ? `~${pe.getDate()}일` : ''}`, spent: total(whole), soFar: total(out), prevSpent: total(prev), hasPrev: prev.length > 0,
+    range: md(a, ahead ? b : end), prevRange: which || !prevCal ? md(pa, pe) : `지난달 1일${pe.getDate() > 1 ? `~${pe.getDate()}일` : ''}`, spent: total(whole), soFar: total(out), prevSpent: total(prev), hasPrev: prev.length > 0,
     income: total(month.filter((e) => e.type === 'income')), perDay: Math.round(total(out) / (days + 1)), changes,
     payments: group(whole, (e) => e.paymentMethod), shops: group(whole.filter((e) => e.merchant !== e.category), (e) => e.merchant).slice(0, 5),
   };
@@ -735,7 +842,8 @@ export function takeMonth() { const n = goto; goto = 0; return n; }
 /** '쇼핑은' '기타는' */
 const josa = (w) => { const c = w.charCodeAt(w.length - 1) - 0xac00; return c >= 0 && c < 11172 && c % 28 ? '은' : '는'; };
 /** 칭찬보다 먼저 알려야 할 것: 분류 한도를 넘었거나, 날짜보다 예산을 훨씬 빨리 쓰고 있을 때. 없으면 '' */
-export function warnTip(month, limits, noBudget, persona, today, custom = '') {
+export const warnTip = (...a) => term(warnTip0(...a));
+function warnTip0(month, limits, noBudget, persona, today, custom = '') {
   const over = Object.entries(limits || {}).map(([k, v]) => [k, v > 0 ? (month.categoryBreakdown.find((c) => c.category === k)?.amount || 0) - v : 0]).filter((v) => v[1] > 0).sort((a, b) => b[1] - a[1]);
   if (over.length && (noBudget || !month.isOverBudget)) {
     const [k, v] = over[0], more = over.length > 1 ? ` (다른 분류 ${over.length - 1}개도 초과했어요)` : '', need = NEEDED.test(k), { say, mark, hint } = voice(persona, custom.trim());
@@ -743,7 +851,7 @@ export function warnTip(month, limits, noBudget, persona, today, custom = '') {
     if (persona === 'analyst') return `📊 '${k}' 예산 ${won(limits[k])}, 지출 ${won(limits[k] + v)}이에요. ${won(v)} 초과했어요${more}.`;
     return mark + say(`'${k}' 예산을 ${won(v)} 초과했어요${more}.${need ? '' : ` 이번 달은 '${k}' 지출을 조금 줄여 보세요.`}`) + hint;
   }
-  const last = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate(), gone = Math.round((today.getDate() / last) * 100), used = Math.round(month.usagePercent);
+  const gone = Math.round(passed(today) * 100), used = Math.round(month.usagePercent);
   if (noBudget || month.isOverBudget || !['cheer', 'strict'].includes(persona) || used < 60 || used - gone < 15) return '';
   return `${persona === 'strict' ? '⚡ ' : ''}지출이 조금 빠른 편이에요. 이번 달은 ${gone}% 지났는데 예산은 ${used}% 썼어요. 남은 ${month.remainingDays}일은 하루 ${won(month.recommendedDaily)} 이내로 써 보세요.`;
 }
@@ -761,7 +869,8 @@ const perDay = (m, w) => (m.isOverBudget || w.isOverBudget ? 0 : Math.min(m.reco
 /** 이번 주가 지난 만큼보다 돈을 훨씬 빨리 쓰고 있는지 */
 const fastWeek = (w) => w.usagePercent >= 50 && w.usagePercent - ((8 - w.remainingDays) / 7) * 100 >= 10;
 /** 첫 화면의 한마디 */
-export function tip({ month: m, week: w, day: d, persona, custom = '', empty, noBudget }) {
+export const tip = (v) => term(tip0(v));
+function tip0({ month: m, week: w, day: d, persona, custom = '', empty, noBudget }) {
   if (noBudget) return empty ? '안녕하세요! 👋 지출이 생기면 아래 ＋를 눌러 금액을 입력해 주세요. 그것만으로 기록이 끝나요.' : `${m.spent ? `이번 달 지출은 ${won(m.spent)}이에요.` : '이번 달에는 아직 지출이 없어요.'} 예산을 설정하면 앞으로 얼마나 더 쓸 수 있는지 알려 드려요.`;
   if (empty) return '예산을 설정했어요! 이제 지출이 생기면 아래 ＋를 눌러 기록해 주세요 😊';
   const { say, mark, hint } = voice(persona, custom.trim()), n = m.remainingDays, top = m.categoryBreakdown[0], can = won(Math.min(d.remaining, w.remaining, m.remaining));
@@ -786,10 +895,11 @@ export function tip({ month: m, week: w, day: d, persona, custom = '', empty, no
 /** 줄이라고 하면 안 되는 돈: 병원·교통·월세처럼 꼭 필요한 것 */
 const NEEDED = /의료|건강|병원|약국|교통|월세|관리비|주거|공과금|통신|보험|교육|학원|학교|육아|기부/;
 /** [자세한 조언 보기]에 나오는 글 */
-export function report({ month: m, week: w, persona, custom = '', today }) {
-  const { say, mark } = voice(persona, custom.trim()), day = perDay(m, w), n = m.remainingDays, last = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+export function report(v) { const r = report0(v); return { ...r, headline: term(r.headline), savingPoints: r.savingPoints.map((s) => ({ ...s, title: term(s.title), detail: term(s.detail) })), weeklyPlan: term(r.weeklyPlan), monthlyPlan: term(r.monthlyPlan) }; }
+function report0({ month: m, week: w, persona, custom = '', today }) {
+  const { say, mark } = voice(persona, custom.trim()), day = perDay(m, w), n = m.remainingDays;
   const [a, b] = group(m.items.filter((e) => e.type !== 'income' && !(e.tags || []).includes(MONTHLY_TAG) && !NEEDED.test(e.category)), (e) => e.category);
-  const fast = w.isOverBudget || m.usagePercent - (today.getDate() / last) * 100 >= 15;
+  const fast = w.isOverBudget || m.usagePercent - passed(today) * 100 >= 15;
   const head = { cheer: ['괜찮아요. 꾸준히 기록하는 것만으로도 절반은 성공이에요! 🥰', '조금만 속도를 늦춰 보세요. 할 수 있어요! 🌱', '아주 잘하고 있어요! ✨'], strict: ['당분간 지갑은 닫아 두세요! 🚨', '이대로면 월말에 예산이 부족해요! 🌶️', '좋아요. 그래도 방심은 금물이에요! 🔥'] }[persona] || ['', '', ''];
   // 자주 산 분류는 한 번에 평균 얼마인지 셈해 주고, 한두 번 산 것은 말로만 알려 줍니다.
   const save = (c) => {
@@ -808,7 +918,7 @@ export function report({ month: m, week: w, persona, custom = '', today }) {
   };
 }
 /** 첫 화면의 '하루에 이만큼' 설명: [제목, 설명] */
-export const dayGuide = (week, days) => (days === 1 ? [`오늘이 ${week ? '이번 주' : '이번 달'} 마지막 날이에요`, '오늘 쓸 수 있는 금액'] : [week ? '일요일까지 하루 권장 금액' : `남은 ${days}일, 하루 권장 금액`, `남은 예산을 ${days}일로 나눈 금액이에요`]);
+export const dayGuide = (week, days) => (days === 1 ? [`오늘이 ${week ? '이번 주' : term('이번 달')} 마지막 날이에요`, '오늘 쓸 수 있는 금액'] : [week ? '일요일까지 하루 권장 금액' : `남은 ${days}일, 하루 권장 금액`, `남은 예산을 ${days}일로 나눈 금액이에요`]);
 
 /** 긴 금액이 칸 밖으로 나가지 않게 글자를 줄입니다. room = 칸 너비(px) */
 export function shrink(text, size, room) {
@@ -887,14 +997,14 @@ export function ui(z, x) {
         if (!k) return z.jsx('span', {}, `e${i}`);
         const v = sum.get(k) || [0, 0], on = selected === k;
         return h('button', { key: k, id: `cal-${k}`, type: 'button', 'aria-pressed': on, 'aria-label': `${+k.slice(5, 7)}월 ${+k.slice(8)}일 지출 ${won(v[0])}${v[1] ? ` 수입 ${won(v[1])}` : ''}`, onClick: () => onSelect(k), className: `rounded-xl text-center border ${on ? 'theme-accent-btn border-transparent' : k === todayKey ? 'theme-accent-soft' : 'border-transparent'}`, style: { minHeight: 48, padding: '3px 0', overflow: 'hidden' } },
-          z.jsx('span', { className: `block text-xs font-bold num-tabular ${on ? '' : i % 7 === 0 ? 'text-rose-500' : i % 7 === 6 ? 'pb-sat' : ''}`, children: +k.slice(8) }, 'd'),
+          z.jsx('span', { className: `block text-xs font-bold num-tabular ${on ? '' : i % 7 === 0 ? 'text-rose-500' : i % 7 === 6 ? 'pb-sat' : ''}`, children: startKey.slice(0, 7) !== endKey.slice(0, 7) && (k === startKey || k.endsWith('-01')) ? `${+k.slice(5, 7)}/${+k.slice(8)}` : +k.slice(8) }, 'd'),
           z.jsx('span', { className: 'block num-tabular', style: { fontSize: 10, lineHeight: '13px', letterSpacing: '-.04em', whiteSpace: 'nowrap' }, children: v[0] ? short(v[0]) : '\u00a0' }, 'x'),
           z.jsx('span', { className: `block num-tabular ${on ? '' : 'text-emerald-600'}`, style: { fontSize: 10, lineHeight: '13px', letterSpacing: '-.04em', whiteSpace: 'nowrap' }, children: v[1] ? `+${short(v[1])}` : '\u00a0' }, 'i'));
       }) }, 'g'));
   };
 
   /** 달력에서 날짜를 누르면 뜨는 창: 그날 쓴 돈과 내역을 한눈에 봅니다. */
-  const Day = ({ day, list, cats, first, last, onDay, onEdit, onAdd, onClose }) => {
+  const Day = ({ plan, day, list, cats, first, last, onDay, onEdit, onAdd, onClose }) => {
     const items = list.filter((e) => e.date === day).sort((a, b) => b.createdAt - a.createdAt), sum = (t) => items.filter((e) => (e.type === 'income') === t).reduce((a, e) => a + e.amount, 0), out = sum(false), inc = sum(true);
     const step = (n) => { const [y, m, d] = day.split('-').map(Number); return key(new Date(y, m - 1, d + n)); };
     const arrow = (n, id, label, t) => z.jsx('button', { id, type: 'button', disabled: n < 0 ? day <= first : day >= last, onClick: () => onDay(step(n)), 'aria-label': label, className: 'w-10 h-10 rounded-xl theme-muted text-base font-bold disabled:opacity-30 shrink-0', children: t }, id);
@@ -905,6 +1015,11 @@ export function ui(z, x) {
           z.jsx('h2', { id: 'day-title', className: 'flex-1 text-center text-base font-bold theme-text-primary', children: `${+day.slice(5, 7)}월 ${+day.slice(8)}일 (${WD[weekday(day)]})` }, 't'), arrow(1, 'btn-day-next', '다음 날', '›'),
           z.jsx('button', { id: 'btn-close-day', type: 'button', onClick: onClose, 'aria-label': '닫기', className: 'w-10 h-10 rounded-full theme-text-muted text-base font-bold shrink-0', children: '✕' }, 'x')),
         h('div', { key: 'b', className: 'p-4 space-y-3 overflow-y-auto', style: { paddingBottom: 16 } },
+          plan && h('div', { key: 'g', id: 'day-budget', className: `rounded-2xl p-3.5 border space-y-2.5 ${plan.isOverBudget ? 'bg-rose-500/10 border-rose-500/30' : 'theme-accent-soft'}` },
+            h('div', { key: 't', className: 'flex items-end justify-between gap-2' },
+              h('div', { key: 'a', className: 'min-w-0' }, z.jsx('span', { className: 'text-[11px] font-medium theme-text-muted block', children: plan.rolloverAmount ? '하루 예산 (이월 포함)' : plan.targetBudget > plan.baseTargetBudget ? '하루 예산 (수입 포함)' : '하루 예산' }, 'l'), z.jsx('b', { id: 'day-plan', className: 'block font-extrabold num-tabular theme-text-primary', style: shrink(won(plan.targetBudget), 16, room(2, 110)), children: won(plan.targetBudget) }, 'v')),
+              h('div', { key: 'b', className: 'text-right min-w-0' }, z.jsx('span', { className: 'text-[11px] font-medium theme-text-muted block', children: plan.isOverBudget ? '초과한 금액' : '남은 금액' }, 'l'), z.jsx('b', { id: 'day-left', className: `block font-extrabold num-tabular ${plan.isOverBudget ? 'text-rose-500' : 'text-emerald-600'}`, style: shrink(won(Math.abs(plan.remaining)), 16, room(2, 110)), children: won(Math.abs(plan.remaining)) }, 'v'))),
+            z.jsx('div', { className: 'h-2.5 rounded-full theme-muted overflow-hidden', role: 'img', 'aria-label': `하루 예산의 ${Math.round(plan.usagePercent)}% 사용`, children: z.jsx('div', { className: `h-full rounded-full ${plan.isOverBudget ? 'bg-rose-500' : plan.usagePercent >= 80 ? 'bg-amber-500' : 'theme-accent-bar'}`, style: { width: `${Math.min(100, Math.max(0, plan.usagePercent))}%` } }) }, 'p')),
           items.length > 0 && h('div', { key: 's', id: 'day-total', className: 'flex gap-2' }, (out > 0 || !inc) && money('day-out', `지출 · ${items.filter((e) => e.type !== 'income').length}건`, won(out), 'theme-text-primary'), inc > 0 && money('day-in', '수입', `+${won(inc)}`, 'text-emerald-600')),
           items.length ? z.jsx('div', { id: 'day-list', className: 'divide-y divide-[var(--card-border)]', children: items.map((e) => h('button', { key: e.id, type: 'button', onClick: () => onEdit(e), 'aria-label': `${e.merchant} 수정`, className: 'w-full py-2.5 flex items-center gap-2.5 text-left' },
             z.jsx('span', { className: 'text-lg leading-none shrink-0', children: cats.find((c) => c.name === e.category)?.emoji || '🏷️' }, 'e'),
@@ -969,7 +1084,7 @@ export function ui(z, x) {
     !inApp() && z.jsx('button', { id: 'btn-install-first', type: 'button', onClick: onInstall, className: 'shrink-0 py-2 px-3 rounded-xl theme-accent-btn text-xs font-bold', children: '설치 방법' }, 'b'));
 
   const HELP = [['➕', '지출·수입 기록', '아래 ＋를 누르고 금액만 입력하면 돼요. 사용처를 적으면 분류는 자동으로 선택돼요.'], ['📷', '자동 입력', '영수증 사진이나 카드 결제 문자를 넣으면 자동으로 입력돼요. "어제 점심 9천원"처럼 짧게 적으셔도 돼요. 저장하기 전에 금액을 꼭 확인해 주세요.'], ['🔎', '큰 글자', '오른쪽 위 톱니바퀴 → [화면]에서 글자를 크게 바꿀 수 있어요.'], ['🎯', '예산', '한 달 동안 쓸 금액을 미리 정해 두는 기능이에요. 설정하면 하루에 얼마까지 쓰면 되는지 알려 드려요.'],
-    ['📅', '날짜별 확인', '[내역]의 달력에서 날짜를 누르면 그날의 지출을 한눈에 볼 수 있어요.'], ['✏️', '수정·삭제', '내역을 누르면 수정하거나 삭제할 수 있어요.'], ['🔁', '매달 반복되는 항목', "월세·월급·구독료처럼 매달 있는 항목은 '매달 반복'을 켜 두면 날짜가 됐을 때 알려 드려요."], ['☁️', '백업', '기록의 복사본을 따로 저장해 두는 기능이에요. 기록은 이 휴대폰에만 있어서 휴대폰을 잃어버리면 백업이 있어야 복구할 수 있어요. 한 달에 한 번은 해 주세요.']];
+    ['📅', '날짜별 확인', '[내역]의 달력에서 날짜를 누르면 그날의 지출을 한눈에 볼 수 있어요.'], ['💰', '예산 기간', '[예산 설정]에서 급여일을 고르면 그날부터 새 예산이 시작돼요. 급여가 일찍 들어오면 이번 기간의 날짜만 따로 바꿀 수도 있어요.'], ['✏️', '수정·삭제', '내역을 누르면 수정하거나 삭제할 수 있어요.'], ['🔁', '매달 반복되는 항목', "월세·월급·구독료처럼 매달 있는 항목은 '매달 반복'을 켜 두면 날짜가 됐을 때 알려 드려요."], ['☁️', '백업', '기록의 복사본을 따로 저장해 두는 기능이에요. 기록은 이 휴대폰에만 있어서 휴대폰을 잃어버리면 백업이 있어야 복구할 수 있어요. 한 달에 한 번은 해 주세요.']];
   const Help = () => {
     const [on, set] = x.useState(false), close = () => set(false);
     return h(z.Fragment, null, z.jsx('button', { id: 'btn-help', type: 'button', onClick: () => set(true), className: 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full theme-muted text-xs font-semibold hover:opacity-85 transition-opacity', children: '❔ 사용 방법' }, 'b'),
@@ -981,22 +1096,47 @@ export function ui(z, x) {
 
   /** '내 맘대로' 말투: 적지 않고 눌러서 고릅니다. */
   const Voice = ({ value, onPick }) => z.jsx('div', { id: 'voice-picks', className: 'flex items-center gap-1.5 mb-2', children: [['🐱 고양이', '고양이 말투', CAT], ['👑 사극', '사극 말투', KING]].map(([t, v, r]) => z.jsx('button', { type: 'button', 'aria-pressed': r.test(value), onClick: () => onPick(v), className: `px-3 py-1.5 rounded-full border text-xs font-bold ${r.test(value) ? 'theme-accent-btn border-transparent' : 'theme-subtle theme-text-secondary'}`, children: t }, v)) });
+  /** 예산 설정 > 예산 기간: 급여일 규칙 + 이번 기간만 직접 정하기 */
+  const Period = ({ value: v, today, onChange }) => {
+    const now = period(today, v), t = key(today), err = planError(v, today), from = v.edit ? v.edit.from : now.startKey, to = v.edit ? v.edit.to : now.endKey;
+    const rule = (c) => { const p = readPlan(v), base = period(today, { ...p, edit: undefined }); onChange({ ...p, ranges: p.ranges.filter((r) => r.to < base.startKey), ...c }); };
+    const edit = (a, b, end) => onChange({ ...readPlan(v), edit: { from: a, to: b }, end });
+    const next = err ? '' : move(now.endKey, 1), own = !!v.edit || readPlan(v).ranges.some((r) => r.from === now.startKey && r.to === now.endKey);
+    const setFrom = (k) => { const auto = !v.end && validDate(from) && validDate(to) && to === endFrom(v, from); edit(k, auto && validDate(k) && k <= t ? endFrom(v, k) : to, v.end); };
+    const date = (id, label, k, on) => h('label', { key: id, className: 'flex-1 min-w-0 block' }, z.jsx('span', { className: 'text-[11px] font-semibold theme-text-muted block mb-1', children: label }, 'l'),
+      z.jsx('input', { id, type: 'date', value: k, onChange: (e) => on(e.target.value), className: 'w-full min-w-0 px-2 py-2.5 rounded-xl theme-card border text-xs font-bold theme-text-primary' }, 'i'));
+    return h('div', { id: 'budget-period', className: 'p-3.5 rounded-2xl theme-subtle border space-y-3' },
+      h('div', { key: 'd', className: 'flex items-center justify-between gap-3' },
+        h('label', { key: 'l', htmlFor: 'select-pay-day', className: 'min-w-0' }, z.jsx('span', { className: 'text-xs font-bold theme-text-primary block', children: '📅 급여일' }, 'a'), z.jsx('span', { className: 'text-[11px] theme-text-muted block mt-0.5', children: '이날부터 새 예산이 시작돼요' }, 'b')),
+        z.jsx('select', { id: 'select-pay-day', value: readPlan(v).payDay, onChange: (e) => rule({ payDay: +e.target.value }), className: 'shrink-0 px-3 py-2.5 rounded-xl theme-card border text-xs font-bold theme-text-primary', children: Array.from({ length: 31 }, (_, i) => z.jsx('option', { value: i + 1, children: i === 30 ? '매달 말일' : `매달 ${i + 1}일` }, i)) }, 's')),
+      h('button', { key: 'w', id: 'toggle-pay-weekend', type: 'button', role: 'switch', 'aria-checked': !!v.weekend, onClick: () => rule({ weekend: !v.weekend }), className: `w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold text-left ${v.weekend ? 'theme-accent-soft' : 'theme-card theme-text-secondary'}` },
+        z.jsx('span', { children: '주말이면 앞선 금요일부터 시작' }, 'a'), z.jsx('span', { className: 'shrink-0', children: v.weekend ? '켜짐' : '꺼짐' }, 'b')),
+      h('div', { key: 'r', className: 'pt-3 border-t border-[var(--card-border)] space-y-2' },
+        h('div', { key: 't', className: 'flex items-center justify-between gap-2' }, z.jsx('span', { className: 'text-xs font-bold theme-text-primary', children: '이번 예산 기간' }, 'a'),
+          own ? z.jsx('button', { id: 'btn-period-reset', type: 'button', onClick: () => rule({}), className: 'px-2.5 py-1.5 rounded-xl theme-muted text-[11px] font-bold', children: '급여일대로 되돌리기' }, 'x')
+            : from !== t && z.jsx('button', { id: 'btn-period-today', type: 'button', onClick: () => edit(t, endFrom(v, t)), className: 'px-2.5 py-1.5 rounded-xl theme-accent-soft border text-[11px] font-bold', children: '오늘부터 새로 시작' }, 'n')),
+        h('div', { key: 'i', className: 'flex items-end gap-2' }, date('input-period-from', '시작하는 날', from, setFrom), date('input-period-to', '끝나는 날', to, (k) => edit(from, k, true))),
+        err ? z.jsx('p', { id: 'period-error', role: 'alert', className: 'text-[11px] font-bold text-rose-500', children: err }, 'e')
+          : z.jsx('p', { id: 'budget-month-range', className: 'text-[11px] font-bold theme-accent-text num-tabular', children: [z.jsx('span', { className: 'block', children: `${now.daysInMonth}일 동안 사용` }, 'a'), z.jsx('span', { className: 'block', children: `다음 기간은 ${dayLabel(next)}부터` }, 'b')] }, 'e'),
+        z.jsx('p', { className: 'text-[11px] theme-text-muted leading-relaxed', children: '공휴일이라 급여가 일찍 들어왔거나, 예산을 더 짧게 또는 길게 쓰고 싶으면 날짜를 바꾸세요.' }, 'p')));
+  };
+
   const Stats = ({ list, today }) => {
     const [which, setWhich] = x.useState(0), a = analyze(list, today, which), diff = a.soFar - a.prevSpent;
     const row = (k, l, v, c = '') => h('div', { key: k, className: 'flex items-center justify-between gap-2 text-xs' },
       z.jsx('span', { className: 'truncate theme-text-secondary', children: l }, 'l'), z.jsx('span', { className: `font-bold num-tabular shrink-0 ${c || 'theme-text-primary'}`, children: v }, 'v'));
     const box = (k, t, c) => h('div', { key: k, className: 'pt-3 border-t border-[var(--card-border)] space-y-2' }, z.jsx('p', { className: 'text-xs font-bold theme-text-primary', children: t }, 't'), ...c);
     return h('section', { id: 'stats-card', className: 'rounded-3xl theme-card p-5 shadow-sm space-y-3' },
-      z.jsx('div', { className: 'grid grid-cols-2 gap-1 p-1 theme-muted rounded-2xl', children: ['이번 달', '지난달'].map((t, i) => z.jsx('button', { id: `stats-${i}`, type: 'button', 'aria-pressed': which === i, onClick: () => setWhich(i), className: `py-2 rounded-xl text-xs font-bold ${which === i ? 'theme-card theme-text-primary shadow-sm' : 'theme-text-muted'}`, children: t }, i)) }, 'g'),
+      z.jsx('div', { className: 'grid grid-cols-2 gap-1 p-1 theme-muted rounded-2xl', children: ['이번 달', '지난달'].map((v) => term(v)).map((t, i) => z.jsx('button', { id: `stats-${i}`, type: 'button', 'aria-pressed': which === i, onClick: () => setWhich(i), className: `py-2 rounded-xl text-xs font-bold ${which === i ? 'theme-card theme-text-primary shadow-sm' : 'theme-text-muted'}`, children: t }, i)) }, 'g'),
       h('div', { key: 's' },
         z.jsx('p', { className: 'text-[11px] theme-text-muted', children: `지출 · ${a.range}` }, 'r'),
         z.jsx('p', { id: 'stats-spent', className: 'text-lg font-extrabold theme-text-primary num-tabular', children: won(a.spent) }, 'v'),
-        z.jsx('p', { id: 'stats-diff', className: `text-xs font-bold ${!a.hasPrev || !diff ? 'theme-text-muted' : diff > 0 ? 'text-rose-500' : 'text-emerald-600'}`, children: !a.hasPrev ? `${which ? '그 앞 달' : '지난달'} 기록이 없어서 아직 비교할 수 없어요` : !diff ? `${a.prevRange}과 똑같이 썼어요` : `${a.prevRange}보다 ${won(Math.abs(diff))} ${diff > 0 ? '더' : '덜'} 썼어요` }, 'd')),
+        z.jsx('p', { id: 'stats-diff', className: `text-xs font-bold ${!a.hasPrev || !diff ? 'theme-text-muted' : diff > 0 ? 'text-rose-500' : 'text-emerald-600'}`, children: !a.hasPrev ? `${term(which ? '그 앞 달' : '지난달')} 기록이 없어서 아직 비교할 수 없어요` : !diff ? `${a.prevRange}과 똑같이 썼어요` : `${a.prevRange}보다 ${won(Math.abs(diff))} ${diff > 0 ? '더' : '덜'} 썼어요` }, 'd')),
       h('div', { key: 'n', className: 'space-y-2' }, row('p', '하루 평균 지출', won(a.perDay)), row('i', '수입', won(a.income))),
-      a.hasPrev && a.changes.length > 0 && box('c', which ? '그 앞 달과 비교' : '지난달과 비교', a.changes.map((c) => row(c.name, c.name, `${won(Math.abs(c.diff))} ${c.diff > 0 ? '더' : '덜'} 썼어요`, c.diff > 0 ? 'text-rose-500' : 'text-emerald-600'))),
+      a.hasPrev && a.changes.length > 0 && box('c', term(which ? '그 앞 달과 비교' : '지난달과 비교'), a.changes.map((c) => row(c.name, c.name, `${won(Math.abs(c.diff))} ${c.diff > 0 ? '더' : '덜'} 썼어요`, c.diff > 0 ? 'text-rose-500' : 'text-emerald-600'))),
       a.payments.length > 0 && box('m', '결제 수단별 지출', a.payments.map((v) => row(v.name, `${v.name} · ${v.count}건`, won(v.sum)))),
       a.shops.length > 0 && box('t', '많이 쓴 곳', a.shops.map((v) => row(v.name, `${v.name} · ${v.count}건`, won(v.sum)))));
   };
   const More = ({ left, onMore }) => h('button', { id: 'btn-history-more', type: 'button', onClick: onMore, className: 'w-full py-3 rounded-2xl theme-muted text-xs font-bold hover:opacity-85' }, `더 보기 (${left}일 치)`);
-  return { Voice, More, Frequent, MonthlyToggle, MonthlyCard, Calendar, Stats, Day, Money, Scan, Toast, Install, Help, BigText };
+  return { Period, Voice, More, Frequent, MonthlyToggle, MonthlyCard, Calendar, Stats, Day, Money, Scan, Toast, Install, Help, BigText };
 }
