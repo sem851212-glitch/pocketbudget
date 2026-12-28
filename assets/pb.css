@@ -44,3 +44,5 @@ button[aria-label^="색상 "]::after{content:"";position:absolute;inset:-6px -3p
 [data-theme="dark"] .pb-warn{color:#fcd34d}
 button:disabled{cursor:default}
 #btn-batch-save:disabled,#btn-freq-reset:disabled,#btn-amount-plus:disabled,#btn-amount-minus:disabled{opacity:.4}
+/* 금액이 아주 커도 화면 안에서 줄을 바꿉니다. */
+.pb-fit { white-space: normal; text-align: right; }

@@ -58,6 +58,14 @@ const SMS = (h, m, a, t, x = '') => `[Web발신]\n${h} 승인 홍*동 ${a.toLoca
     await p.click('#nav-consulting'); await p.go(1200); ck('분석 화면', await p.$('#coach-insights') && await p.$('#coach-tip')); const tip = await T(p, '#coach-tip'); await p.click('#btn-next-tip'); ck('다른 요령', (await T(p, '#coach-tip')) !== tip);
     ck('자세한 조언 만들기', await p.$('#btn-generate-consulting')); await p.click('#btn-generate-consulting'); await p.go(1000); ck('조언 내용', (await T(p, '#consulting-report-container')).length > 60);
     ck('외부 접속 없음·오류 없음', errors.length === 0, errors);
+    // ---- 빈칸으로 '추가'를 누르면 그 칸으로 이동 (전수 점검에서 찾은 불편)
+    const at = () => p.evaluate(() => document.activeElement?.id); if (await p.$('[role=dialog]')) { await L.reopen(p); }
+    await open(); await p.click('#btn-add-tag'); ck('빈 태그 추가 → 태그 칸', (await at()) === 'input-expense-tag', await at()); await p.click('#btn-toggle-inline-pm'); await p.click('#btn-save-inline-pm'); ck('빈 결제 수단 추가 → 이름 칸', (await at()) === 'input-inline-pm-name', await at()); await p.fill('#input-inline-pm-name', '가족카드'); await p.click('#btn-save-inline-pm'); await p.go(); ck('이름이 있으면 추가됨', (await L.store(p, 'payment_methods')).some((e) => e.name === '가족카드')); await close();
+    await p.click('#btn-open-settings'); await p.go(); await p.click('#settings-tab-custom'); await p.go(); await p.click('#btn-save-custom-cat'); ck('빈 분류 추가 → 이름 칸', (await at()) === 'input-custom-cat-name', await at()); await p.click('#btn-settings-add-pm'); ck('빈 결제 수단(설정) 추가 → 이름 칸', (await at()) === 'input-settings-pm-name', await at());
+    // ---- 분류 예산 초과 안내, 새 기록 뒤 조언, 성격 바꾸기 (옛 검사에서 옮김)
+    await L.seed(p, { expenses: [exp('2026-12-15', '옷집', 30000, '쇼핑')], budgets: { ...L.BUDGET, categoryLimits: { 쇼핑: 20000 } } }); ck('분류 예산을 넘으면 분류와 넘은 금액', /쇼핑/.test(await T(p, '#ai-briefing-text')) && /10,000원/.test(await T(p, '#ai-briefing-text')), await T(p, '#ai-briefing-text'));
+    const R = '#consulting-report-container'; await p.click('#nav-consulting'); await p.go(); await p.click('#btn-generate-consulting'); await p.go(2500); const r1 = await T(p, R); ck('조언에 지출 금액·비율', /\d/.test(r1)); await open(); await p.fill(A, '1500000'); await p.fill('#input-expense-merchant', '큰지출'); await p.click('#btn-confirm-save-expense'); await p.go(); await p.click('#nav-consulting'); await p.go(); ck('기록하면 옛 조언은 치움', !(await p.$(R)) || (await T(p, R)) !== r1);
+    if (await p.$('#btn-generate-consulting')) await p.click('#btn-generate-consulting'); await p.go(2500); const r2 = await T(p, R); ck('새 조언은 새 숫자(예산 초과)', r2 !== r1 && /초과|넘|102%/.test(r2), r2.slice(0, 200)); await p.click('#consulting-persona-strict'); await p.go(2500); ck('성격을 바꾸면 조언도 바뀜', (await T(p, R)) !== r2);
   } catch (e) { ck('끝까지 실행', false, e.stack.slice(0, 700)); await p.screenshot({ path: '/tmp/fail.png' }); }
   await b.close(); s.close(); L.done('새 기능');
 })();

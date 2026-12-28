@@ -1333,3 +1333,6 @@ export function ui(z, x) {
   const More = ({ left, onMore }) => h('button', { id: 'btn-history-more', type: 'button', onClick: onMore, className: 'w-full py-3 rounded-2xl theme-muted text-xs font-bold hover:opacity-85' }, `더 보기 (${left}일 치)`);
   return { Period, Voice, More, Frequent, MonthlyToggle, MonthlyCard, Calendar, Stats, Day, Money, Scan, Toast, Install, Help, BigText, Batch, Today, Say, Insights, Coach };
 }
+
+/** 빈칸으로 '추가'를 누르면 어디를 채워야 하는지 알 수 있게 그 칸으로 옮깁니다. */
+export const needText = (text, id) => { if (String(text ?? '').trim()) return true; document.getElementById(id)?.focus(); return false; };

@@ -1,0 +1,21 @@
+// 사파리와 같은 계열 엔진(WebKitGTK)을 WebDriver로 조종하는 작은 도우미
+const WRAP=require('fs').mkdtempSync(require('path').join(require('os').tmpdir(),'pbwrap-'));const {spawn}=require('child_process');const fs=require('fs');const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+exports.sleep=sleep;exports.start=async({port,dir=process.env.D,w=390,h=797,disp,drv,ua='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'})=>{
+const kids=[];const run=(c,a,e={})=>{const k=spawn(c,a,{stdio:'ignore',env:{...process.env,...e}});kids.push(k);return k};
+run('python3',['-I','-m','http.server',String(port),'--directory',dir]);run('Xvfb',[':'+disp,'-screen','0','1000x1400x24']);await sleep(900);
+run('WebKitWebDriver',['--port='+drv],{DISPLAY:':'+disp,TZ:'Asia/Seoul',LANG:'C.UTF-8',LIBGL_ALWAYS_SOFTWARE:'1',WEBKIT_DISABLE_COMPOSITING_MODE:'1',HOME:require('fs').mkdtempSync(require('path').join(require('os').tmpdir(),'pbwk-'))+'',http_proxy:'',https_proxy:'',HTTP_PROXY:'',HTTPS_PROXY:''});await sleep(700);
+const B=`http://127.0.0.1:${drv}`;const rq=async(m,p,b)=>{const r=await fetch(B+p,{method:m,body:b===undefined?undefined:JSON.stringify(b),headers:{'content-type':'application/json'}});const j=await r.json();if(j.value&&j.value.error)throw new Error(j.value.error+': '+j.value.message);return j.value};
+const s=await rq('POST','/session',{capabilities:{alwaysMatch:{unhandledPromptBehavior:'ignore','webkitgtk:browserOptions':{binary:'/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/MiniBrowser',args:['--automation','--user-agent='+ua]}}}});const S='/session/'+s.sessionId;
+fs.writeFileSync(WRAP+'/index.html',`<!doctype html><body style="margin:0;background:#888"><iframe allow="clipboard-read;clipboard-write;web-share" style="border:0;display:block;width:${w}px;height:${h}px" src="http://localhost:${port}/"></iframe>`);run('python3',['-I','-m','http.server',String(port+100),'--directory',WRAP]);await sleep(500);
+const p={open:async()=>{await p.go(`http://localhost:${port+100}/`);await p.rq('POST','/frame',{id:0});await sleep(1100)},rq:(m,x,b)=>rq(m,S+x,b),url:`http://localhost:${port}/`,go:u=>p.rq('POST','/url',{url:u||p.url}),ev:(f,...a)=>p.rq('POST','/execute/sync',{script:`return (${f}).apply(null,arguments)`,args:a}),
+el:async q=>{const r=await p.rq('POST','/element',{using:'css selector',value:q});return Object.values(r)[0]},
+click:async q=>{const d=(p.__t||0)+430-Date.now();if(d>0)await sleep(d);for(let i=0;;i++)try{const e=await p.el(q);await p.ev(q=>document.querySelector(q).scrollIntoView({block:'center'}),q);p.__t=Date.now();await p.rq('POST',`/element/${e}/click`,{});break}catch(e){if(i>8)throw new Error(q+' '+e.message);await sleep(150)}await sleep(130)},
+type:async(q,t)=>{const e=await p.el(q);await p.rq('POST',`/element/${e}/clear`,{}).catch(()=>{});await p.rq('POST',`/element/${e}/value`,{text:t});await sleep(100)},
+set:(q,v)=>p.ev((q,v)=>{const e=document.querySelector(q);const d=Object.getOwnPropertyDescriptor(e.tagName=='SELECT'?HTMLSelectElement.prototype:e.tagName=='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value');d.set.call(e,v);e.dispatchEvent(new Event(e.tagName=='SELECT'?'change':'input',{bubbles:true}))},q,v).then(()=>sleep(120)),
+file:async(q,f)=>{await p.ev(q=>{document.querySelector(q).style.cssText='display:block;position:fixed;top:0;left:0;z-index:999'},q);const e=await p.el(q);await p.rq('POST',`/element/${e}/value`,{text:f})},
+t:q=>p.ev(q=>document.querySelector(q)?.innerText??null,q),dlg:async(ok=true)=>{for(let i=0;i<15;i++)try{const t=await p.rq('GET','/alert/text');await p.rq('POST','/alert/'+(ok?'accept':'dismiss'),{});await sleep(150);return t}catch{await sleep(100)}return null},
+ls:k=>p.ev(k=>JSON.parse(localStorage['pocketbudget_'+k+'_v1']||'null'),k),shot:async f=>fs.writeFileSync(f,Buffer.from(await p.rq('GET','/screenshot'),'base64')),
+stop:async()=>{try{await p.rq('DELETE','')}catch{}for(const k of kids.reverse())k.kill()}};
+await p.go('about:blank');for(let i=0;i<3;i++){const v=await p.ev(()=>[innerWidth,innerHeight,outerWidth,outerHeight]);if(v[0]===w&&v[1]===h)break;await p.rq('POST','/window/rect',{x:0,y:0,width:v[2]+w-v[0],height:v[3]+h-v[1]});await sleep(300)}
+return p};
+exports.kill=ks=>ks;

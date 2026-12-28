@@ -49,7 +49,7 @@ const run = async (b, url, seed) => {
     while (done < COUNT) {
       m = await Promise.race([p.evaluate(inPage, [seed, STEP, false]), new Promise((_, r) => setTimeout(() => r(Error('멈춤(20초)')), 20000))]); done += STEP; await p.clock.runFor(700);
       if (done % 100 === 0) { m = await p.evaluate(inPage, [seed, 0, true]); await p.clock.runFor(700); await p.waitForTimeout(30); const a = await audit(p); checks++; plans.add(a.plan); if (a.out.length) { ck(`시드 ${seed}, ${done}번째: 화면 숫자`, false, `${a.out.join(' | ')} ← ${m.log.slice(-10).join(' > ')}`); break; } const db = await L.idb(p); if (db.length !== a.n) { await p.waitForTimeout(300); const d2 = await L.idb(p); if (d2.length !== a.n) { ck(`시드 ${seed}, ${done}번째: 두 저장소`, false, [a.n, d2.length]); break; } } }
-      if (done % 300 === 0) { const n = 1 + rnd(25); days += n; await p.clock.fastForward(n * 864e5); await p.clock.runFor(61000); }
+      if (done % 300 === 0) { const n = 1 + rnd(25); days += n; for (let d = n; d > 0; d -= 10) await p.clock.fastForward(Math.min(d, 10) * 864e5); /* 도구의 한계(한 번에 24.8일)를 넘지 않게 나눔 */ await p.clock.runFor(61000); }
       if (done % 200 === 0) { // 급여일을 바꿉니다(화면에서).
         await p.click('#btn-open-budget-modal'); await p.clock.runFor(300); const sel = p.locator('#budget-period select').first(); if (await sel.count()) { const v = await sel.evaluate((e, n) => e.options[n % e.options.length].value, rnd(1000)); await sel.selectOption(v); await p.clock.runFor(100); } const u = await p.$('#input-budget-monthly'); if (u && !(await u.inputValue())) await u.fill('500000'); await p.click('#btn-save-budget'); await p.clock.runFor(500); await p.evaluate(inPage, [seed, 0, true]); await p.clock.runFor(300);
       }
