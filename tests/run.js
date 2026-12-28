@@ -5,7 +5,7 @@ const want = process.argv.slice(2), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 
 const JOBS = [
   ['말·계산', ['--test', 'zzani.test.mjs']], ['새 기능', ['features.js']],
   ...['kill', 'mid', 'full', 'big', 'broken'].map((k) => [`저장 ${k}`, ['storage.js', k]]),
-  ...['1.3', '1.9', '2.3', '2.5'].map((v) => [`업데이트·복원 ${v}`, ['upgrade.js', v]]),
+  ['되돌리기', ['rollback.js']], ...['1.3', '4a2ccb6', '39f9b95', '1.9', '2.3', '2.5'].map((v) => [`업데이트·복원 ${v}`, ['upgrade.js', v]]),
   ...['look', 'offline', 'time'].map((k) => [`환경 ${k}`, ['env.js', k]]),
   ...['101', '202', '303', '404', '505', '606'].map((n) => [`무작위 ${n}`, ['monkey.js', n, '1500']]), ['무작위 같은 시드 두 번', ['monkey.js', '777', '600', 'same']],
   ...(wk ? [['WebKit 390', ['webkit.js']], ['WebKit 320', ['webkit.js', '320']], ['WebKit 오프라인', ['webkit.js', 'offline']]] : []),

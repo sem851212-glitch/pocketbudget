@@ -1,5 +1,5 @@
 // 업데이트·복원 훈련 (출고할 때마다 반복): 옛 버전 파일로 실제로 기록 → 새 버전으로 업데이트 → 백업 → 새 기기에 복원 → 모두 대조
-// 실행: node tests/upgrade.js [1.3 1.9 2.3 2.5]
+// 실행: node tests/upgrade.js [1.3 1.9 2.3 2.5 또는 커밋 번호]   (1.3과 2.3은 커밋 순서로 추정한 대응이라 1.3의 앞뒤 커밋 4a2ccb6·39f9b95도 함께 봅니다)
 const L = require('./lib'), { ck } = L, fs = require('fs'), os = require('os'), path = require('path'), { execSync } = require('child_process');
 const REPO = path.resolve(__dirname, '..'), VERSION = { 1.3: '913e07a', 1.9: '8fb5c27', 2.3: '08774bf', 2.5: 'e5cc86b' }, sleep = (n) => new Promise((r) => setTimeout(r, n));
 const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(VERSION).sort();
@@ -16,7 +16,7 @@ const ctx = { viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Seoul', l
 const page = async (b, url, errors, sw = 'allow') => { const c = await b.newContext({ ...ctx, serviceWorkers: sw }), p = await c.newPage(); p.setDefaultTimeout(9000); p.on('pageerror', (e) => errors.push(e.message)); p.on('dialog', (d) => d.accept()); await p.addInitScript(() => { delete window.showSaveFilePicker; }); await p.goto(url); await p.waitForSelector('#nav-home'); await sleep(700); return p; };
 
 const drill = async (b, ver, errors) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pbold-')); execSync(`git -C "${REPO}" archive ${VERSION[ver]} | tar x -C "${dir}"`); const s = await L.serve(dir);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pbold-')); execSync(`git -C "${REPO}" archive ${VERSION[ver] || ver} | tar x -C "${dir}"`); const s = await L.serve(dir);
   try {
     const p = await page(b, s.url, errors); await p.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30000 });
     const old = await p.evaluate(async () => (await caches.keys()).join());

@@ -110,3 +110,13 @@ test('자세한 조언: 모든 성격과 경우에서 빈칸이 없다', () => {
     const r = P.report({ month: { ...m, items }, week: w, persona, custom: '고양이', today }); for (const t of [r.headline, r.weeklyPlan, r.monthlyPlan, ...r.savingPoints.flatMap((s) => [s.title, s.detail])]) assert.ok(t && !/undefined|NaN|[{}^]/.test(t), t); assert.equal(r.savingPoints.length, 2); assert.match(r.headline, /\d/, r.headline); }
   for (const w of WHO) { for (const s of ['limit', 'limitNeed']) for (const t of LINES[w][s]) assert.ok(/\{cat/.test(t), t); for (const s of ['easy', 'tight', 'over']) assert.ok(LINES[w][s].filter((t) => /\{(?:used|left|over)[:}]/.test(t)).length >= 5, `${w}.${s}`); }
 });
+test('하루 금액을 남은 돈·남은 날과 엮어 말할 때 셈이 맞는다', () => {
+  // 화면 예시를 읽다가 찾은 오류: 이번 주가 더 빠듯할 때 "잔액 1,491,000원을 16일로 나눈 65,942원"이라고 말했습니다.
+  const num = (t) => +t.replace(/\D/g, '');
+  for (const [mSpent, wSpent] of [[9000, 9000], [300000, 5000], [900000, 10000], [500000, 100000], [100000, 200000]]) for (const s of ['easy', 'pay', 'none']) for (const w of WHO) {
+    const v = see({ ...CASES[s], persona: w, month: S(1500000, mSpent, 16, { items: CASES[s].expenses || [E(0, '밥', 5000)] }), week: S(338710, wSpent, 5) }), left = 1500000 - mSpent, seen = new Set();
+    for (let i = 0; i < 40; i++) { P.nextLine(); const r = P.coachSay(v), t = r.text; seen.add(t); if (r.situation !== s) break; const n = t.match(/(\d+)일(?!째)/), d = [...t.matchAll(/([\d,]+)원/g)].map((x) => num(x[1])).filter((x) => x === P.perDay(v.month, v.week)); if (d.length && (/16일/.test(t) || t.includes(left.toLocaleString('ko-KR')))) assert.ok(Math.abs(d[0] * 16 - left) <= 16, `${w}.${s}: ${t}`); }
+    assert.ok(seen.size === 1 || seen.size >= 12, `${w}.${s} 말이 너무 적음 ${seen.size}`);
+    const h = P.report({ ...v, persona: w }).headline; if (/16일/.test(h) && /하루/.test(h)) assert.ok(h.includes(v.month.recommendedDaily.toLocaleString('ko-KR')), h);
+  }
+});

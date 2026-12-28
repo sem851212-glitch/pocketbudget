@@ -176,10 +176,13 @@ export function situation({ month: m, week: w, day: d, expenses, limits = {}, no
 
 // 하루만 안 썼을 때 어색한 말("벌써 1일이나")은 뺍니다.
 const MANY = /이나|벌써|연속|이어|동안|만으로도|이 맛에|일간|누적|평균/;
+// 하루 금액을 이번 달 남은 돈·남은 날과 엮은 말("잔액을 16일로 나눈 …")은 이번 달 셈과 맞을 때만 씁니다. 이번 주 예산이 더 빠듯하면 하루 금액은 주 예산에서 나온 값입니다.
+const TIED = (t) => /\{day/.test(t) && /\{(?:n|left|used|rest)[:}]|이번 달/.test(t);
+const byWeek = (m, w) => perDay(m, w) !== m.recommendedDaily;
 /** 첫 화면의 한마디: 본말 + (보통) 기록에서 찾은 것 + (세게) 잔소리 */
 export function coachSay(v) {
   const { persona, custom = '' } = v, who = self(persona, custom), { s, v: vals } = situation(v), lines = LINES[who.base];
-  const id = `${who.id}|${me.nag}|${s}|${Object.values(vals).join()}|${bump}`, one = s === 'none' && vals.k === 1, main = pick(one ? lines[s].filter((t) => !MANY.test(t)) : lines[s], `${who.base}.${s}${one ? 1 : ''}`, id), hint = who.c && !who.c.known;
+  const id = `${who.id}|${me.nag}|${s}|${Object.values(vals).join()}|${bump}`, one = s === 'none' && vals.k === 1, week = byWeek(v.month, v.week), main = pick(one || week ? lines[s].filter((t) => !(one && MANY.test(t)) && !(week && TIED(t))) : lines[s], `${who.base}.${s}${one ? 1 : ''}${week ? 'w' : ''}`, id), hint = who.c && !who.c.known;
   const out = { situation: s, base: who.base, text: finish(main.text, vals, who, main.n), find: '', nag: '', hint: hint ? (who.c.empty ? '고양이·강아지·사극·로봇을 고르거나, 원하는 성격을 적어 주세요.' : "아직 모르는 말투라 다정하게 말하고 있어요. '매운 고양이', '짧은 로봇'처럼 적거나 말버릇을 따옴표로 적어 보세요.") : '' };
   if (me.nag > 1) {
     const list = coachFinds(v).filter((f) => !(f.kind === 'pace' && s !== 'easy' && s !== 'none') && !(f.kind === 'fast' && s === 'tight'));
@@ -215,7 +218,7 @@ export function report({ month: m, week: w, persona, custom = '', today }) {
   const card = ([title, detail]) => ({ title: plain(title), detail: t(detail), potentialSaving: '' });
   const p = m.isOverBudget ? m : w.isOverBudget ? w : m, s = p.isOverBudget ? 'over' : m.usagePercent >= LIMIT[me.nag] && m.usagePercent > passed(today) * 100 && m.remaining > 0 ? 'tight' : m.remaining > 0 ? 'easy' : 'zero';
   const vals = { p: p === w ? '이번 주' : term('이번 달'), over: won(p.overAmount), left: won(Math.max(0, m.remaining)), used: pct(m), rest: `${Math.max(0, 100 - Math.round(m.usagePercent))}%`, day: won(perDay(m, w)), n, can: won(perDay(m, w)) };
-  const head = pick(LINES[who.base][s].filter((x) => /\{(?:used|left|over)[:}]/.test(x)), `report.${who.base}.${s}`, `${Math.random()}`, picked.get(`${who.base}.${s}`)?.text);
+  const head = pick(LINES[who.base][s].filter((x) => /\{(?:used|left|over)[:}]/.test(x) && !(byWeek(m, w) && TIED(x))), `report.${who.base}.${s}`, `${Math.random()}`, picked.get(`${who.base}.${s}`)?.text);
   return {
     headline: finish(head.text, vals, who, head.n),
     savingPoints: [a ? save(a) : card(P.write), b ? save(b) : card(P.rest)],

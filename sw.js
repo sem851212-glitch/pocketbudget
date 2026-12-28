@@ -22,7 +22,7 @@ const FILES = {
   "./ocr/rec.bin": "1eef2783f6c67ccf4dd0239adc407f884fcc73b7c3142f7ccb009992383ef097",
   "./ocr/dict.txt": "a88071c68c01707489baa79ebe0405b7beb5cca229f4fc94cc3ef992328802d7",
   "./assets/pb-update.js": "6d8305aa61051bb783eb35289085ffeef4db7dc5b3d8de1448765d2399de04dd",
-  "./assets/pb-coach.js": "f40d90bd69a3ebf3a5150a9b08f96c5d336b10c2a3e5a97144528c938356c817",
+  "./assets/pb-coach.js": "7ce54a4bc5671124db86783ffee623513a394a16bd8175680efad2ec2ff192a2",
   "./assets/pb-zzani.js": "d64bee9fc2c7c8722602148d8c1c6b7008a7fc04b77b8e0f9905ea29c63ac066"
 };
 
