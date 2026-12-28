@@ -18,7 +18,7 @@ const WIDE = { can: '1,234,000원', left: '1,234,000원', over: '1,234,000원', 
 test('말버릇 규칙을 모든 문장이 지킨다', () => {
   for (const w of WHO) for (const [s, l] of [...Object.entries(LINES[w]), ...Object.entries(FINDS[w]).map(([k, v]) => [`find.${k}`, v])]) for (const t of l) for (const casual of [false, true]) {
     const r = fill(t, WIDE, casual), at = `${w}.${s}: ${r}`, emo = (r.match(EMO) || []).length;
-    assert.ok(!/[{}\[\]^$&=#§|]/.test(r), `표기가 남음 ${at}`); assert.ok(!/undefined|NaN|이이에요|가이에요|  /.test(r), at); assert.equal(emo, 0, `이모지는 규칙이 붙입니다 ${at}`);
+    assert.ok(!/[{}\[\]^$&=#§|]/.test(r), `표기가 남음 ${at}`); assert.ok(!/undefined|NaN|이이에요|가이에요|  /.test(r), at); assert.ok(!/잔여|소진|한도|누적|데이터|리포트|결산|비중|주기/.test(r), `어려운 말 ${at}`); assert.equal(emo, 0, `이모지는 규칙이 붙입니다 ${at}`);
     if (!s.startsWith('find')) assert.ok(r.length <= HABIT[w].max + (['empty', 'nobudget', 'limit', 'limitNeed', 'zero'].includes(s) ? 20 : 0), `길이 ${r.length} ${at}`);
     if (w === 'strict') assert.match(r, /[!?]/, at);
     if (w === 'analyst') { assert.match(r, /\d/, `숫자 없음 ${at}`); assert.ok(!/[!?]/.test(r), at); }
@@ -107,5 +107,6 @@ test('절약 요령에는 자주 바뀌는 정보가 없다', () => { assert.ok(
 test('자세한 조언: 모든 성격과 경우에서 빈칸이 없다', () => {
   const items = [E(1, '밥', 9000), E(2, '밥', 8000), E(3, '밥', 7000), E(4, '옷', 50000, '쇼핑')];
   for (const persona of [...WHO, 'custom']) for (const [m, w] of [[S(1000000, 1100000, 16), S(230000, 1, 5)], [S(1000000, 9000, 16), S(230000, 240000, 5)], [S(1000000, 900000, 16), S(230000, 1, 5)], [S(1000000, 9000, 1), S(230000, 1, 1)], [S(1000000, 9000, 9), S(230000, 1, 3)]]) {
-    const r = P.report({ month: { ...m, items }, week: w, persona, custom: '고양이', today }); for (const t of [r.headline, r.weeklyPlan, r.monthlyPlan, ...r.savingPoints.flatMap((s) => [s.title, s.detail])]) assert.ok(t && !/undefined|NaN|[{}^]/.test(t), t); assert.equal(r.savingPoints.length, 2); }
+    const r = P.report({ month: { ...m, items }, week: w, persona, custom: '고양이', today }); for (const t of [r.headline, r.weeklyPlan, r.monthlyPlan, ...r.savingPoints.flatMap((s) => [s.title, s.detail])]) assert.ok(t && !/undefined|NaN|[{}^]/.test(t), t); assert.equal(r.savingPoints.length, 2); assert.match(r.headline, /\d/, r.headline); }
+  for (const w of WHO) { for (const s of ['limit', 'limitNeed']) for (const t of LINES[w][s]) assert.ok(/\{cat/.test(t), t); for (const s of ['easy', 'tight', 'over']) assert.ok(LINES[w][s].filter((t) => /\{(?:used|left|over)[:}]/.test(t)).length >= 5, `${w}.${s}`); }
 });

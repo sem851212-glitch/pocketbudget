@@ -215,7 +215,7 @@ export function report({ month: m, week: w, persona, custom = '', today }) {
   const card = ([title, detail]) => ({ title: plain(title), detail: t(detail), potentialSaving: '' });
   const p = m.isOverBudget ? m : w.isOverBudget ? w : m, s = p.isOverBudget ? 'over' : m.usagePercent >= LIMIT[me.nag] && m.usagePercent > passed(today) * 100 && m.remaining > 0 ? 'tight' : m.remaining > 0 ? 'easy' : 'zero';
   const vals = { p: p === w ? '이번 주' : term('이번 달'), over: won(p.overAmount), left: won(Math.max(0, m.remaining)), used: pct(m), rest: `${Math.max(0, 100 - Math.round(m.usagePercent))}%`, day: won(perDay(m, w)), n, can: won(perDay(m, w)) };
-  const head = pick(LINES[who.base][s], `report.${who.base}.${s}`, `${Math.random()}`, picked.get(`${who.base}.${s}`)?.text);
+  const head = pick(LINES[who.base][s].filter((x) => /\{(?:used|left|over)[:}]/.test(x)), `report.${who.base}.${s}`, `${Math.random()}`, picked.get(`${who.base}.${s}`)?.text);
   return {
     headline: finish(head.text, vals, who, head.n),
     savingPoints: [a ? save(a) : card(P.write), b ? save(b) : card(P.rest)],
