@@ -120,3 +120,6 @@ test('하루 금액을 남은 돈·남은 날과 엮어 말할 때 셈이 맞는
     const h = P.report({ ...v, persona: w }).headline; if (/16일/.test(h) && /하루/.test(h)) assert.ok(h.includes(v.month.recommendedDaily.toLocaleString('ko-KR')), h);
   }
 });
+test('이번 달이 빠듯하다가 이번 주가 빠듯해져도 같은 말을 되풀이하지 않는다', () => {
+  for (const w of WHO) for (const s of ['easy', 'pay', 'none']) { const last = []; for (let i = 0; i < 60; i++) { P.nextLine(); const v = see({ ...CASES[s], persona: w, ...(i % 2 ? { month: S(1000000, 900000, 16) } : {}) }), r = P.coachSay(v); if (r.situation !== s) continue; const t = r.text.replace(EMO, '').replace(/[\d,.%]+/g, '').trim(); assert.ok(!last.slice(-8).includes(t), `${w}.${s} ${t}`); last.push(t); } }
+});

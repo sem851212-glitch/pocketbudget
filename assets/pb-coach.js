@@ -64,11 +64,11 @@ let memo = null, bump = 0;
 const picked = new Map();
 const load = () => { if (!memo) { try { const v = JSON.parse(localStorage.getItem(MEMO)); memo = { n: Number.isInteger(v?.n) && v.n >= 0 ? v.n : 0, used: v?.used && typeof v.used === 'object' && !Array.isArray(v.used) ? v.used : {} }; } catch { memo = { n: 0, used: {} }; } } return memo; };
 /** 최근에 쓴 문장을 빼고 고릅니다. 같은 상황(sig)이면 화면을 다시 그려도 같은 말을 유지합니다. */
-function pick(list, slot, sig, avoid) {
+function pick(list, slot, sig, avoid, fits = () => true) {
   const was = picked.get(slot);
   if (was && was.sig === sig) return was;
   const m = load(), used = (Array.isArray(m.used[slot]) ? m.used[slot] : []).filter((i) => Number.isInteger(i) && i >= 0 && i < list.length).slice(-Math.min(KEEP, list.length - 1) || list.length);
-  const free = list.map((_, i) => i).filter((i) => !used.includes(i) && list[i] !== avoid), i = free[Math.floor(Math.random() * free.length)] ?? 0;
+  const can = list.map((_, i) => i).filter((i) => fits(list[i])), free = can.filter((i) => !used.includes(i) && list[i] !== avoid), i = free[Math.floor(Math.random() * free.length)] ?? used.find((i) => can.includes(i)) ?? can[0] ?? 0;
   m.used[slot] = [...used, i].slice(-KEEP); m.n = (m.n + 1) % 1e6;
   try { localStorage.setItem(MEMO, JSON.stringify(m)); } catch {}
   const r = { sig, text: list[i], n: m.n };
@@ -182,7 +182,7 @@ const byWeek = (m, w) => perDay(m, w) !== m.recommendedDaily;
 /** 첫 화면의 한마디: 본말 + (보통) 기록에서 찾은 것 + (세게) 잔소리 */
 export function coachSay(v) {
   const { persona, custom = '' } = v, who = self(persona, custom), { s, v: vals } = situation(v), lines = LINES[who.base];
-  const id = `${who.id}|${me.nag}|${s}|${Object.values(vals).join()}|${bump}`, one = s === 'none' && vals.k === 1, week = byWeek(v.month, v.week), main = pick(one || week ? lines[s].filter((t) => !(one && MANY.test(t)) && !(week && TIED(t))) : lines[s], `${who.base}.${s}${one ? 1 : ''}${week ? 'w' : ''}`, id), hint = who.c && !who.c.known;
+  const id = `${who.id}|${me.nag}|${s}|${Object.values(vals).join()}|${bump}`, one = s === 'none' && vals.k === 1, week = byWeek(v.month, v.week), main = pick(lines[s], `${who.base}.${s}`, `${id}|${one}|${week}`, null, (t) => !(one && MANY.test(t)) && !(week && TIED(t))), hint = who.c && !who.c.known;
   const out = { situation: s, base: who.base, text: finish(main.text, vals, who, main.n), find: '', nag: '', hint: hint ? (who.c.empty ? '고양이·강아지·사극·로봇을 고르거나, 원하는 성격을 적어 주세요.' : "아직 모르는 말투라 다정하게 말하고 있어요. '매운 고양이', '짧은 로봇'처럼 적거나 말버릇을 따옴표로 적어 보세요.") : '' };
   if (me.nag > 1) {
     const list = coachFinds(v).filter((f) => !(f.kind === 'pace' && s !== 'easy' && s !== 'none') && !(f.kind === 'fast' && s === 'tight'));
