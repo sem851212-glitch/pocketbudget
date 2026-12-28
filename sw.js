@@ -1,13 +1,13 @@
-const CACHE_NAME = 'pocketbudget-pwa-v20-auto';
+const CACHE_NAME = 'pocketbudget-pwa-v21-zzani';
 // 파일 이름과 내용 확인값(SHA-256)
 const FILES = {
   "./": "375d8de0fe2f2148c3d23e55371ab6d559d5fdd8eabfd98487f1ccd026bc4f86",
   "./manifest.webmanifest": "0a36a856eec430d74cde57ce6b27880c5e04eb62867261420699bd45b3fe4ea0",
   "./favicon.svg": "61bc9a161de58248288e6905425d7180f0624c2865007b97d763fdac12043a66",
-  "./assets/index-D7ErhQre.js": "2fccee20c4412749615b1c672bfaec76a7ae41c767276a5574f3c15f4b46dc15",
-  "./assets/pb-logic.js": "895e848a76f04b8a79c3c6a418837f22646e33827e0eafe7e88a8a069b1a238a",
+  "./assets/index-D7ErhQre.js": "e15993d11aa08c4a64905fd60979dc192332a6a3617f7dedbc2b27433e643134",
+  "./assets/pb-logic.js": "359ca5e32f24127a04c7221e090bbd5612fffe6e96cd0826cbe0bb24d2881e91",
   "./assets/index-DtLa80yX.css": "4a1c289918a0f72b4c19234fbbb5667a18a015fa11228e0d09e0dc853014c9c7",
-  "./assets/pb.css": "d26325f506e9f6bcae33e1e3e2df029fce5043faf98523d54fbfcf625f84cbc5",
+  "./assets/pb.css": "55c23ece675ebc07974b5efa1a7cd9640e9b69aae838adb45332003663a7e157",
   "./assets/pb-receipt.js": "582ffaf7e7fe52f76cc0a5917bd5183d61aa09c53d17449c6d2f72bb4b534f3a",
   "./assets/web-B6Kv2RN2.js": "8714f1e57f470098a04215ea88f4a48a0630ee236450e67d4dfdf1a2a9e52336",
   "./icons/apple-touch-icon.png": "925692f4ecd337e3ba5fb081e4a5f5fd721fedaca2303cb1948a81f1019c9310",
@@ -21,7 +21,9 @@ const FILES = {
   "./ocr/det.bin": "899968730b4abdcc9845c31f203cf9358675037e7339a18dd50a56de9119a141",
   "./ocr/rec.bin": "1eef2783f6c67ccf4dd0239adc407f884fcc73b7c3142f7ccb009992383ef097",
   "./ocr/dict.txt": "a88071c68c01707489baa79ebe0405b7beb5cca229f4fc94cc3ef992328802d7",
-  "./assets/pb-update.js": "6d8305aa61051bb783eb35289085ffeef4db7dc5b3d8de1448765d2399de04dd"
+  "./assets/pb-update.js": "6d8305aa61051bb783eb35289085ffeef4db7dc5b3d8de1448765d2399de04dd",
+  "./assets/pb-coach.js": "919fa75bd0fc3cfe488469451e21557f854042a22eb707400bcdfffe9ad0e75c",
+  "./assets/pb-zzani.js": "17cc1ced06052b6dc3fd6995f14308945bc30ee3e912bd515cd8e707b3e741ba"
 };
 
 const sum = async (r) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await r.arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('');

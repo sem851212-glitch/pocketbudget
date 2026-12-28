@@ -38,3 +38,9 @@ button[aria-label^="색상 "]::after{content:"";position:absolute;inset:-6px -3p
 .pb-note{position:sticky;top:0;z-index:6;cursor:pointer;background-color:var(--card-bg)!important;background-image:linear-gradient(rgba(16,185,129,.15),rgba(16,185,129,.15));box-shadow:0 4px 12px rgba(15,23,42,.14)}
 .pb-note.text-rose-600{background-image:linear-gradient(rgba(244,63,94,.15),rgba(244,63,94,.15))}
 .pb-pays>button{padding-left:10px;padding-right:10px}
+/* 자주 쓰는 내역 순서 · 문자 여러 건 · 금액 계산 */
+.pb-move{height:36px}
+.pb-warn{color:#b45309}
+[data-theme="dark"] .pb-warn{color:#fcd34d}
+button:disabled{cursor:default}
+#btn-batch-save:disabled,#btn-freq-reset:disabled,#btn-amount-plus:disabled,#btn-amount-minus:disabled{opacity:.4}

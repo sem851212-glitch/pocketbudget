@@ -2,6 +2,8 @@
 // 화면 코드(index-*.js)와 달리 사람이 읽고 고칠 수 있는 원본입니다. 외부 통신은 하지 않습니다.
 
 export * from './pb-receipt.js';
+export * from './pb-coach.js';
+import { COACH_NAME, VOICES, coachInsights, coachName, coachPreview, coachSay, coachTip, forgetCoach, nextLine, readCoach, readFreq, todayCan } from './pb-coach.js';
 export const MONTHLY_TAG = '매달';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -24,8 +26,8 @@ export function lastSame(merchant, type) {
   return history.filter((e) => isReal(e) && e.type === type && norm(e.merchant) === k).sort(newest)[0] || null;
 }
 
-/** 입력 화면에 보여 줄 "자주 쓰는 내역" (많이 쓴 순, 같으면 최근 순) */
-export function frequent(typed, type, today) {
+/** 입력 화면에 보여 줄 "자주 쓰는 내역" (직접 정한 순서 먼저, 그다음 많이 쓴 순, 같으면 최근 순) */
+export function frequent(typed, type, today, order = []) {
   const q = norm(typed), from = key(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 120)), m = new Map();
   for (const e of [...history].sort(newest)) {
     if (!isReal(e) || e.type !== type || e.date < from) continue;
@@ -34,7 +36,8 @@ export function frequent(typed, type, today) {
     const v = m.get(k);
     if (v) v.count++; else m.set(k, { entry: e, count: 1 });
   }
-  return [...m.values()].sort((a, b) => b.count - a.count).slice(0, 5).map((v) => v.entry);
+  const at = (v) => { const i = order.indexOf(norm(v.entry.merchant)); return i < 0 ? 1e9 : i; }, all = [...m.values()].sort((a, b) => at(a) - at(b) || b.count - a.count), mine = all.filter((v) => at(v) < 1e9).length;
+  return all.slice(0, Math.max(5, Math.min(8, mine + 2))).map((v) => v.entry);
 }
 
 // ---------------------------------------------------------------- 날짜
@@ -180,7 +183,7 @@ export function term(t, cal = nowCal) {
   return cal || typeof t !== 'string' ? t : t.replace(/이번 달 말까지/g, '이번 기간이 끝날 때까지').replace(/월말에/g, '기간이 끝나기 전에').replace(/이번 달로/g, '이번 기간으로').replace(/(이번|다음) 달/g, '$1 기간').replace(/지난달/g, '지난 기간').replace(/그 앞 달/g, '그 앞 기간').replace(/이 달에는/g, '이 기간에는').replace(/이전 달/g, '이전 기간').replace(/한 달/g, '이번 기간');
 }
 /** 이번 기간이 며칠째인지 (0~1) */
-const passed = (today) => { const p = period(today); return (gap(p.startKey, key(today)) + 1) / p.daysInMonth; };
+export const passed = (today) => { const p = period(today); return (gap(p.startKey, key(today)) + 1) / p.daysInMonth; };
 /** from에 시작하면 다음 급여일 전날까지 */
 export function endFrom(plan, from) {
   const p = readPlan(plan), [y, m] = from.split('-').map(Number);
@@ -260,9 +263,12 @@ export function planError(d, today) {
 export function planToSave(d, today) { const p = finalPlan(d, today); return plain(p) ? {} : { period: p }; }
 export const samePeriod = (b, d, today) => !planError(d, today) && JSON.stringify(readPlan(b.period)) === JSON.stringify(finalPlan(d, today));
 /** 급여가 정해 둔 날과 다른 날 들어왔을 때, 그날부터 새 기간을 시작할지 물어봅니다. 바꿀 것이 없으면 null */
+export const payWord = /급여|월급|봉급/;
+/** 급여일을 정해 두었고 오늘이 새 기간의 첫날인지 */
+export const payStartsToday = (today) => !plain(plan0) && period(today).startKey === key(today);
 export function payStart(entry, b, ask, today = new Date()) {
   const p = readPlan(b?.period), d = entry.date, t = key(today);
-  if (entry.type !== 'income' || (p.payDay === 1 && !p.weekend) || !/급여|월급|봉급/.test(entry.merchant) || !validDate(d) || d > t || gap(d, t) >= NEAR) return null;
+  if (entry.type !== 'income' || (p.payDay === 1 && !p.weekend) || !payWord.test(entry.merchant) || !validDate(d) || d > t || gap(d, t) >= NEAR) return null;
   const now = period(dayAt(d), p);
   if (now.startKey === d || p.ranges.some((r) => r.from === now.startKey && gap(r.from, d) < NEAR)) return null;
   const late = gap(now.startKey, d), early = gap(d, now.endKey) + 1;
@@ -540,6 +546,66 @@ export function parseSms(raw, ref, cats, pms) {
   };
 }
 
+// ---------------------------------------------------------------- 문자 여러 건
+const SENT = /\[(?:Web|웹|국외|국제)\s*발신\]/gi;
+const clean = (v) => String(v || '').normalize('NFC').replace(/\r\n?/g, '\n').replace(/[\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, '').replace(/[\t\u00a0]/g, ' ');
+const paidIn = (t) => { const s = t.replace(NOT_PAID, ' '); return amountOf(s.replace(FX, ' ')) !== null || s.search(FX) >= 0; };
+const HEAD = new RegExp(`^\\s*\\[?\\s*${ISSUER}\\s*(?:카드|체크|은행|\\]|[(\\d*])`);
+/** 금액이 없는 조각은 앞 문자에 붙입니다(한 문자가 빈 줄로 나뉜 경우). */
+const joined = (list, gap) => {
+  const out = [];
+  for (const t of list.map((v) => v.trim()).filter(Boolean)) if (out.length && !paidIn(t) && !rejectSms(t)) out[out.length - 1] += gap + t; else if (out.length && !paidIn(out[out.length - 1]) && !rejectSms(out[out.length - 1])) out[out.length - 1] += gap + t; else out.push(t);
+  return out;
+};
+/** 붙여넣은 글을 문자 한 건씩 나눕니다. 한 건뿐이면 그대로 한 칸 */
+export function splitSms(raw) {
+  const t = clean(raw).trim(); if (!t) return [];
+  const marks = [...t.matchAll(SENT)].map((m) => m.index);
+  if (marks.length > 1) {
+    const cut = marks.map((m, i) => t.slice(m, marks[i + 1])), head = t.slice(0, marks[0]).trim();
+    return (head && paidIn(head) ? [head, ...cut] : cut).map((v) => v.trim()).filter((v) => v.replace(SENT, '').trim());
+  }
+  const lines = t.split('\n').map((v) => v.trim()).filter(Boolean);
+  if (lines.length < 2) return [t];
+  const said = (v) => !!parseSaid(v, new Date(), [], []);
+  if (lines.every(said)) return lines;
+  const blocks = joined(t.split(/\n\s*\n/), '\n');
+  if (blocks.length > 1 && blocks.every((b) => CARDISH.test(b) || said(b) || rejectSms(b))) return blocks.flatMap(splitSms);
+  const heads = lines.reduce((o, l) => { if (HEAD.test(l) || !o.length) o.push([]); o[o.length - 1].push(l); return o; }, []).map((l) => l.join('\n'));
+  const byHead = joined(heads, '\n'); if (byHead.length > 1 && byHead.every((b) => HEAD.test(b))) return byHead;
+  if (lines.every((l) => paidIn(l) && (CARDISH.test(l) || said(l)))) return lines;
+  return [t];
+}
+/** 여러 건을 읽어 확인 목록으로 만듭니다. 이미 있는 내역·취소된 결제·읽지 못한 문자는 처음부터 빼 둡니다. */
+export function readBatch(chunks, ref, cats, pms, list = history) {
+  const now = key(ref), rows = chunks.slice(0, 200).map((raw, i) => {
+    const why = rejectSms(raw); if (why) return { id: i, raw, no: why, on: false };
+    const p = parseSms(raw, ref, cats, pms), entry = { type: p.type, date: p.date || now, merchant: p.merchant || p.category, amount: p.amount || 0, category: p.category, paymentMethod: p.paymentMethod || undefined, tags: p.suggestedTags, memo: p.memo || undefined, isPriceEstimated: false, source: 'ai' };
+    return { id: i, raw, entry, on: true, note: p.note, ...(p.amount ? {} : { no: p.note || '금액을 읽지 못했어요. 이 문자는 따로 입력해 주세요.', on: false }) };
+  });
+  const ok = rows.filter((r) => !r.no), used = new Set(), texts = new Set();
+  for (const r of ok) {
+    const e = r.entry, t = r.raw.replace(/\s+/g, ' ');
+    if (!(e.type === 'income' && e.tags.includes('환불'))) continue;
+    if (texts.has(t)) { r.on = false; r.note = '같은 문자가 두 번 들어 있어요.'; continue; }
+    texts.add(t);
+    const pair = findCancelled(e, ok.filter((o) => !used.has(o.id)).map((o) => ({ ...o.entry, id: o.id, createdAt: o.id })));
+    if (pair) { const o = ok.find((v) => v.id === pair.id); used.add(o.id); o.on = r.on = false; o.pair = r.pair = true; o.note = r.note = '취소된 결제라서 두 건 모두 빼 두었어요.'; continue; }
+    const old = findCancelled(e, list.filter((o) => !used.has(o.id)));
+    if (old) { used.add(old.id); r.remove = old.id; r.note = `저장하면 원래 내역을 삭제해요: ${label(old)}`; }
+  }
+  for (const r of ok) {
+    const e = r.entry, t = r.raw.replace(/\s+/g, ' ');
+    if (r.pair || r.remove || !r.on) continue;
+    if (e.tags.includes('환불') ? false : texts.has(t) && !r.said && CARDISH.test(t)) { r.on = false; r.note = '같은 문자가 두 번 들어 있어요.'; continue; }
+    texts.add(t);
+    if (findDuplicate(e, list)) { r.on = false; r.note = '이미 저장된 내역이에요.'; }
+    else if (e.date > now) { r.on = false; r.note = '오늘 이후의 날짜예요. 맞으면 선택해 주세요.'; }
+    else if (/대금|옮긴 돈/.test(r.note)) r.on = false;
+  }
+  return rows;
+}
+
 // ---------------------------------------------------------------- 저장 전 확인
 const label = (e) => `${+e.date.slice(5, 7)}월 ${+e.date.slice(8)}일 · ${e.merchant} · ${won(e.amount)}`;
 
@@ -678,6 +744,8 @@ export function pickLook(v, themes, voices) {
   if (themes.some((t) => t.id === v.theme)) o.theme = v.theme;
   if (voices.some((t) => t.id === v.persona)) o.persona = v.persona;
   if (typeof v.customPersonaPrompt === 'string') o.customPersonaPrompt = v.customPersonaPrompt.slice(0, 200);
+  if (v.coach && typeof v.coach === 'object') o.coach = readCoach(v.coach);
+  if (v.freq && typeof v.freq === 'object') o.freq = readFreq(v.freq);
   for (const k of ['aiBriefing', 'miniSummary', 'donutChart', 'recentList']) if (typeof v.widgets?.[k] === 'boolean') o.widgets[k] = v.widgets[k];
   return o;
 }
@@ -739,7 +807,26 @@ export function readKorean(v) {
   const big = (p, u) => (p === undefined ? 0 : p === '' ? u : (small(p) || NaN) * u), n = big(m[1], 1e8) + big(m[2], 1e4) + small(m[3]);
   return n > 0 && n <= 99999999999 ? Math.round(n) : null;
 }
+/** 금액 칸의 덧셈·뺄셈: "12000+3500" "3만-5천". 식이 아니면 null, 0보다 작으면 0 */
+const OPS = /[+\-−–＋－]/g, tidy = (v) => String(v).normalize('NFKC').replace(OPS, (c) => (c === '+' ? '+' : '-')).replace(/[₩,\s]/g, '').replace(/원(?=[+-]|$)/g, '');
+const isSum = (t) => /^[\d.일이삼사오육칠팔구십백천만억]+(?:[+-][\d.일이삼사오육칠팔구십백천만억]*)+$/.test(t) && !/^0\d/.test(t);
+export function readSum(v) {
+  const t = tidy(v); if (!isSum(t)) return null;
+  let n = 0;
+  for (const m of t.matchAll(/(^|[+-])([^+-]*)/g)) if (m[2]) n += (m[1] === '-' ? -1 : 1) * (readKorean(m[2]) || parseInt(m[2].replace(/\.\d*$/, '').replace(/\D/g, '').slice(0, 11), 10) || 0);
+  return Math.min(99999999999, Math.max(0, n));
+}
+/** 금액 칸에 적은 그대로 간직할 글자: 숫자이거나 '12000+3500' 같은 식 */
+export function typedAmount(v) {
+  const t = tidy(v);
+  if (!isSum(t)) { const n = toAmount(v); return n ? String(n) : ''; }
+  return t.replace(/[+-]{2,}/g, (m) => m[m.length - 1]).slice(0, 60).replace(/[^+-]+/g, (p) => String(toAmount(p)));
+}
+/** [＋] [－] 단추: 아이폰 숫자판에는 기호가 없습니다. */
+export const addSign = (v, sign) => (v ? `${String(v).replace(/[+-]+$/, '')}${sign}`.slice(0, 60) : '');
+export const hasSum = (v) => /\d[+-]/.test(String(v));
 export function toAmount(v) {
+  const sum = readSum(v); if (sum !== null) return sum;
   const k = readKorean(v); if (k) return k;
   const t = String(v).normalize('NFKC').replace(/\.\d*$/, '').replace(/[^0-9]/g, '').slice(0, 11);
   return t ? parseInt(t, 10) : 0;
@@ -938,90 +1025,17 @@ export function dayWord(k, todayKey) {
   const n = Math.round((new Date(`${todayKey}T12:00:00`) - new Date(`${k}T12:00:00`)) / 864e5);
   return n === 0 ? '오늘' : n === 1 ? '어제' : n === 2 ? '그저께' : n === -1 ? '내일' : n > 0 && n < 7 ? `${n}일 전` : n < 0 && n > -7 ? `${-n}일 뒤` : `${{ [-1]: '작년 ', 1: '내년 ' }[k.slice(0, 4) - todayKey.slice(0, 4)] || ''}${WD[weekday(k)]}요일`;
 }
-export function forget() { setBigText(false); try { for (const k of [TAB, CAL, SKIP]) localStorage.removeItem(k); } catch {} }
+export function forget() { setBigText(false); forgetCoach(); try { for (const k of [TAB, CAL, SKIP]) localStorage.removeItem(k); } catch {} }
 /** 첫 화면에서 보던 달 그대로 달력을 엽니다. */
 let goto = 0;
 export function goCalendar(offset) { goto = offset; saveCal(true); }
 export function goMonth(offset) { goto = offset; }
 export function takeMonth() { const n = goto; goto = 0; return n; }
-/** '쇼핑은' '기타는' */
-const josa = (w) => { const c = w.charCodeAt(w.length - 1) - 0xac00; return c >= 0 && c < 11172 && c % 28 ? '은' : '는'; };
-/** 칭찬보다 먼저 알려야 할 것: 분류 한도를 넘었거나, 날짜보다 예산을 훨씬 빨리 쓰고 있을 때. 없으면 '' */
-export const warnTip = (...a) => term(warnTip0(...a));
-function warnTip0(month, limits, noBudget, persona, today, custom = '') {
-  const over = Object.entries(limits || {}).map(([k, v]) => [k, v > 0 ? (month.categoryBreakdown.find((c) => c.category === k)?.amount || 0) - v : 0]).filter((v) => v[1] > 0).sort((a, b) => b[1] - a[1]);
-  if (over.length && (noBudget || !month.isOverBudget)) {
-    const [k, v] = over[0], more = over.length > 1 ? ` (다른 분류 ${over.length - 1}개도 초과했어요)` : '', need = NEEDED.test(k), { say, mark, hint } = voice(persona, custom.trim());
-    if (persona === 'strict') return `🌶️ '${k}' 예산을 ${won(v)} 초과했어요${more}!${need ? '' : ` 이번 달 '${k}' 지출은 여기서 멈춰 주세요!`}`;
-    if (persona === 'analyst') return `📊 '${k}' 예산 ${won(limits[k])}, 지출 ${won(limits[k] + v)}이에요. ${won(v)} 초과했어요${more}.`;
-    return mark + say(`'${k}' 예산을 ${won(v)} 초과했어요${more}.${need ? '' : ` 이번 달은 '${k}' 지출을 조금 줄여 보세요.`}`) + hint;
-  }
-  const gone = Math.round(passed(today) * 100), used = Math.round(month.usagePercent);
-  if (noBudget || month.isOverBudget || !['cheer', 'strict'].includes(persona) || used < 60 || used - gone < 15) return '';
-  return `${persona === 'strict' ? '⚡ ' : ''}지출이 조금 빠른 편이에요. 이번 달은 ${gone}% 지났는데 예산은 ${used}% 썼어요. 남은 ${month.remainingDays}일은 하루 ${won(month.recommendedDaily)} 이내로 써 보세요.`;
-}
-// ---------------------------------------------------------------- 돈 도우미의 말
-// 금액과 %는 모두 실제 기록으로 계산한 값만 씁니다(근거 없는 "얼마 절약" 같은 숫자는 쓰지 않습니다).
-/** 직접 적은 말투는 '고양이(냥)'와 '임금님(사극)'을 알아듣습니다. */
-const CAT = /냥|고양이/, KING = /사극|전하|대감|임금|조선/;
-function voice(persona, custom) {
-  const own = persona === 'custom', cat = own && CAT.test(custom), king = own && !cat && KING.test(custom);
-  return { say: (t) => (cat ? t.replace(/요(?=[.!?])/g, '요냥') : king ? t.replace(/요(?=[.!?])/g, '요, 전하') : t), mark: cat ? '🐾 ' : king ? '📜 ' : '', hint: !own || cat || king ? '' : custom ? " (아직 지원하지 않는 말투예요. '고양이'나 '사극' 말투를 선택해 주세요.)" : " ('고양이'나 '사극' 말투를 선택해 주세요.)" };
-}
-const pct = (s) => `${Math.round(s.usagePercent)}%`;
+// ---------------------------------------------------------------- 도우미가 쓰는 셈 (말은 pb-coach.js와 pb-zzani.js에 있습니다)
 /** 하루에 쓸 수 있는 돈: 이번 주와 이번 달 가운데 더 적은 쪽 */
-const perDay = (m, w) => (m.isOverBudget || w.isOverBudget ? 0 : Math.min(m.recommendedDaily, w.recommendedDaily));
-/** 이번 주가 지난 만큼보다 돈을 훨씬 빨리 쓰고 있는지 */
-const fastWeek = (w) => w.usagePercent >= 50 && w.usagePercent - ((8 - w.remainingDays) / 7) * 100 >= 10;
-/** 첫 화면의 한마디 */
-export const tip = (v) => term(tip0(v));
-function tip0({ month: m, week: w, day: d, persona, custom = '', empty, noBudget }) {
-  if (noBudget) return empty ? '안녕하세요! 👋 지출이 생기면 아래 ＋를 눌러 금액을 입력해 주세요. 그것만으로 기록이 끝나요.' : `${m.spent ? `이번 달 지출은 ${won(m.spent)}이에요.` : '이번 달에는 아직 지출이 없어요.'} 예산을 설정하면 앞으로 얼마나 더 쓸 수 있는지 알려 드려요.`;
-  if (empty) return '예산을 설정했어요! 이제 지출이 생기면 아래 ＋를 눌러 기록해 주세요 😊';
-  const { say, mark, hint } = voice(persona, custom.trim()), n = m.remainingDays, top = m.categoryBreakdown[0], can = won(Math.min(d.remaining, w.remaining, m.remaining));
-  if (persona === 'strict') {
-    if (m.isOverBudget) return `🚨 이번 달 예산보다 ${won(m.overAmount)} 더 썼어요! 남은 ${n}일은 꼭 필요한 지출만 하세요!`;
-    if (w.isOverBudget || d.isOverBudget) return `🌶️ 이번 달 예산이 남았다고 방심하면 안 돼요! ${w.isOverBudget ? `이번 주 예산보다 ${won(w.overAmount)}` : `오늘 예산보다 ${won(d.overAmount)}`} 더 썼어요.`;
-    if (fastWeek(w)) return `⚡ 이번 주 예산을 벌써 ${pct(w)}나 썼어요! 일요일까지 하루 ${won(perDay(m, w))}을 넘기지 마세요!`;
-    return `🔥 이번 달 예산의 ${pct(m)}를 썼어요. 아직은 괜찮아요!${top ? ` 하지만 '${top.category}' 지출을 방심하면 예산이 금방 줄어들어요.` : ''} 오늘은 ${can}까지만!`;
-  }
-  if (persona === 'analyst') {
-    const most = top ? ` 가장 많이 쓴 분류는 '${top.category}' ${won(top.amount)}(${Math.round(top.percent)}%)이에요.` : '';
-    if (m.isOverBudget) return `📊 이번 달 예산의 ${pct(m)}를 썼어요. 예산보다 ${won(m.overAmount)} 많아요.${most}`;
-    return `📊 이번 달 예산의 ${pct(m)}, 이번 주 예산의 ${pct(w)}를 썼어요. ${w.isOverBudget ? `이번 주는 ${won(w.overAmount)} 초과했어요.` : `하루 ${won(perDay(m, w))}까지 쓰면 예산에 맞아요.`}${most}`;
-  }
-  const smile = (e) => (mark || hint ? '.' : ` ${e}`);
-  return mark + say(m.isOverBudget ? `이번 달 예산보다 ${won(m.overAmount)} 더 썼지만 괜찮아요! 남은 ${n}일은 꼭 필요한 지출만 하고, 다음 달에 다시 맞춰 보세요${smile('💪')}`
-    : w.isOverBudget ? `이번 달 예산은 아직 ${won(m.remaining)} 남아 있어요. 이번 주 지출이 조금 많았으니 일요일까지 조금만 아껴 보세요${smile('🌱')}`
-    : d.isOverBudget ? `오늘 예산보다 ${won(d.overAmount)} 더 썼지만 괜찮아요! 이번 달 예산은 ${won(m.remaining)} 남아 있어요. 내일 조금만 줄이면 돼요${smile('🥰')}`
-    : fastWeek(w) ? `이번 주 예산을 벌써 ${pct(w)} 썼어요. 일요일까지 하루 ${won(perDay(m, w))} 이내로 쓰면 예산에 맞아요!`
-    : `이번 달 예산의 ${pct(m)}를 썼어요. 잘 아끼고 있어요! 오늘은 ${can} 더 쓸 수 있어요${smile('🥰')}`) + hint;
-}
+export const perDay = (m, w) => (m.isOverBudget || w.isOverBudget ? 0 : Math.min(m.recommendedDaily, w.recommendedDaily));
 /** 줄이라고 하면 안 되는 돈: 병원·교통·월세처럼 꼭 필요한 것 */
-const NEEDED = /의료|건강|병원|약국|교통|월세|관리비|주거|공과금|통신|보험|교육|학원|학교|육아|기부/;
-/** [자세한 조언 보기]에 나오는 글 */
-export function report(v) { const r = report0(v); return { ...r, headline: term(r.headline), savingPoints: r.savingPoints.map((s) => ({ ...s, title: term(s.title), detail: term(s.detail) })), weeklyPlan: term(r.weeklyPlan), monthlyPlan: term(r.monthlyPlan) }; }
-function report0({ month: m, week: w, persona, custom = '', today }) {
-  const { say, mark } = voice(persona, custom.trim()), day = perDay(m, w), n = m.remainingDays;
-  const [a, b] = group(m.items.filter((e) => e.type !== 'income' && !(e.tags || []).includes(MONTHLY_TAG) && !NEEDED.test(e.category)), (e) => e.category);
-  const fast = w.isOverBudget || m.usagePercent - passed(today) * 100 >= 15;
-  const head = { cheer: ['괜찮아요. 꾸준히 기록하는 것만으로도 절반은 성공이에요! 🥰', '조금만 속도를 늦춰 보세요. 할 수 있어요! 🌱', '아주 잘하고 있어요! ✨'], strict: ['당분간 지갑은 닫아 두세요! 🚨', '이대로면 월말에 예산이 부족해요! 🌶️', '좋아요. 그래도 방심은 금물이에요! 🔥'] }[persona] || ['', '', ''];
-  // 자주 산 분류는 한 번에 평균 얼마인지 셈해 주고, 한두 번 산 것은 말로만 알려 줍니다.
-  const save = (c) => {
-    const avg = Math.round(c.sum / c.count);
-    if (c.count >= 3) return { title: `'${c.name}' 한 번 줄이기`, detail: say(`이번 달 '${c.name}'에 ${c.count}번, 총 ${won(c.sum)}을 썼어요. 한 번에 평균 ${won(avg)}이에요. 한 번만 줄여도 그만큼 아낄 수 있어요.`), potentialSaving: `한 번에 약 ${won(Math.round(avg / 100) * 100 || avg)}` };
-    return { title: `'${c.name}' 구매 전 하루 생각하기`, detail: say(`이번 달 '${c.name}'에 ${won(c.sum)}을 썼어요. 사고 싶은 것이 생기면 하루만 미뤘다가, 그래도 필요할 때 구매해 보세요.`), potentialSaving: '' };
-  };
-  const rest = { title: '무지출 날 정하기', detail: say('일주일에 하루는 지출이 없는 날로 정해 보세요. 달력에서 그날이 비어 있으면 성공이에요!'), potentialSaving: '' };
-  return {
-    headline: mark + say(m.isOverBudget ? `이번 달 예산보다 ${won(m.overAmount)} 더 썼어요. ${head[0]}`.trim() : `이번 달 예산의 ${pct(m)}, 이번 주 예산의 ${pct(w)}를 썼어요. ${head[fast ? 1 : 2]}`.trim()),
-    savingPoints: [a ? save(a) : { title: '지출 즉시 기록하기', detail: say('결제한 뒤 바로 기록하면 빠뜨리지 않아요. 내역이 쌓이면 분류별 절약 방법을 알려 드려요.'), potentialSaving: '' }, b ? save(b) : rest],
-    weeklyPlan: say(m.isOverBudget ? '이번 달 예산을 이미 초과했어요. 일요일까지는 꼭 필요한 지출만 해 보세요.' : w.isOverBudget ? `이번 주 예산보다 ${won(w.overAmount)} 더 썼어요. 일요일까지는 꼭 필요한 지출만 해 보세요.`
-      : m.remaining < w.remaining ? `이번 달 남은 예산이 ${won(m.remaining)}이므로, 이번 주도 그 안에서 써야 해요.` : w.remainingDays === 1 ? `오늘이 이번 주 마지막 날이에요. ${won(w.remaining)}까지 쓸 수 있어요.` : `일요일까지 ${won(w.remaining)} 더 쓸 수 있어요. 하루 ${won(w.recommendedDaily)}씩 쓰면 예산에 맞아요.`),
-    monthlyPlan: say(m.isOverBudget ? `남은 ${n}일은 꼭 필요한 지출만 하고, 다음 달 예산을 다시 정해 보세요.` : n === 1 ? `오늘이 이번 달 마지막 날이에요. ${won(m.remaining)}까지 쓸 수 있어요.` : `남은 ${n}일 동안 하루 ${won(m.recommendedDaily)}씩 쓰면 예산에 맞아요. 덜 쓰면 그만큼 저축할 수 있어요!`),
-    recommendedDailyLimit: day,
-  };
-}
+export const NEEDED = /의료|건강|병원|약국|교통|월세|관리비|주거|공과금|통신|보험|교육|학원|학교|육아|기부/;
 /** 첫 화면의 '하루에 이만큼' 설명: [제목, 설명] */
 export const dayGuide = (week, days) => (days === 1 ? [`오늘이 ${week ? '이번 주' : term('이번 달')} 마지막 날이에요`, '오늘 쓸 수 있는 금액'] : [week ? '일요일까지 하루 권장 금액' : `남은 ${days}일, 하루 권장 금액`, `남은 예산을 ${days}일로 나눈 금액이에요`]);
 
@@ -1063,10 +1077,19 @@ if (typeof document !== 'undefined') {
 export function ui(z, x) {
   const h = (type, props, ...c) => z.jsxs(type, { ...props, children: c });
 
-  const Frequent = ({ typed, type, today, onPick }) => {
-    const list = frequent(typed, type, today);
+  const small = 'px-2.5 py-1 rounded-xl border text-xs font-bold shrink-0 ';
+  const Frequent = ({ typed, type, today, order, onOrder, onPick }) => {
+    const mine = readFreq(order)[type], list = frequent(typed, type, today, mine), [edit, setEdit] = x.useState(false);
     if (!list.length) return null;
+    if (edit && !typed) {
+      const move = (i, n) => { const l = list.map((e) => norm(e.merchant)); [l[i], l[i + n]] = [l[i + n], l[i]]; onOrder({ ...readFreq(order), [type]: l }); };
+      return h('div', { id: 'frequent-order', className: 'mt-2 rounded-2xl theme-subtle border p-2.5 space-y-1.5' },
+        ...list.map((e, i) => h('div', { key: norm(e.merchant), className: 'flex items-center justify-between gap-2 text-xs' }, z.jsx('span', { className: 'truncate font-semibold theme-text-primary', children: e.merchant }, 'n'),
+          h('div', { key: 'b', className: 'flex gap-1.5 shrink-0' }, ...[['▲', -1, '위로', i === 0], ['▼', 1, '아래로', i === list.length - 1]].map(([t, n, l, off]) => z.jsx('button', { type: 'button', 'data-move': `${i}${n < 0 ? 'u' : 'd'}`, disabled: off, 'aria-label': `${e.merchant} ${l}`, onClick: () => move(i, n), className: 'w-10 pb-move rounded-xl theme-card border text-xs font-bold disabled:opacity-30', children: t }, t))))),
+        h('div', { key: 'f', className: 'flex gap-2 pt-1' }, z.jsx('button', { id: 'btn-freq-reset', type: 'button', disabled: !mine.length, onClick: () => onOrder({ ...readFreq(order), [type]: [] }), className: 'flex-1 py-2 rounded-xl theme-muted text-xs font-bold', children: '많이 쓴 순서로' }, 'r'), z.jsx('button', { id: 'btn-freq-done', type: 'button', onClick: () => setEdit(false), className: 'flex-1 py-2 rounded-xl theme-accent-btn text-xs font-bold', children: '완료' }, 'd')));
+    }
     return h('div', { id: 'frequent-entries', className: 'flex items-center gap-1.5 overflow-x-auto pb-0.5 mt-2' },
+      onOrder && !typed && list.length > 1 && z.jsx('button', { id: 'btn-freq-order', type: 'button', onClick: () => setEdit(true), className: `${small}theme-muted border-transparent`, children: '↕ 순서' }, 'order'),
       ...list.map((e) => z.jsx('button', { type: 'button', onClick: () => onPick(e), className: 'px-2.5 py-1 rounded-xl theme-subtle border text-xs font-semibold hover:opacity-85 shrink-0', children: `${e.merchant} ${won(e.amount)}` }, e.id)));
   };
 
@@ -1136,19 +1159,75 @@ export function ui(z, x) {
   };
 
   /** 금액 칸. 쉼표가 다시 찍혀도 커서가 제자리에 있고, 0은 빈칸으로 보여 줍니다. */
-  const Money = ({ value, onValue, inputRef, ...rest }) => {
-    const own = x.useRef(null), ref = inputRef || own, tail = x.useRef(null), [, again] = x.useState(0), text = value > 0 ? value.toLocaleString('ko-KR') : '', nums = (v) => (v.match(/\d/g) || []).length;
+  // expr: '12000+3500'처럼 적은 식을 그대로 보여 줍니다(기록하기의 금액 칸에서만).
+  const Money = ({ value, onValue, inputRef, expr = '', ...rest }) => {
+    const own = x.useRef(null), ref = inputRef || own, tail = x.useRef(null), [, again] = x.useState(0), sum = hasSum(expr), text = sum ? expr.replace(/\d+/g, (d) => (+d).toLocaleString('ko-KR')) : value > 0 ? value.toLocaleString('ko-KR') : '', nums = (v) => (v.match(/[\d+-]/g) || []).length;
     x.useLayoutEffect(() => {
       const el = ref.current; let n = tail.current, i = text.length; tail.current = null;
       if (n === null || !el || document.activeElement !== el) return;
-      while (i > 0 && n > 0) if (/\d/.test(text[--i])) n--;
+      while (i > 0 && n > 0) if (/[\d+-]/.test(text[--i])) n--;
       el.setSelectionRange(i, i);
     });
     return z.jsx('input', { placeholder: '0', autoComplete: 'off', ...rest, ref, type: 'text', inputMode: 'numeric', value: text, onChange: (e) => {
       let v = e.target.value, c = e.target.selectionStart ?? v.length;
-      if (e.nativeEvent.inputType === 'deleteContentBackward' && v.length === text.length - 1 && toAmount(v) === value && c > 0) { const a = v.slice(0, c).replace(/\d(?=\D*$)/, ''); v = a + v.slice(c); c = a.length; } // 쉼표를 지우면 그 앞 숫자를 지웁니다.
+      if (e.nativeEvent.inputType === 'deleteContentBackward' && v.length === text.length - 1 && text[c] === ',' && c > 0) { const a = v.slice(0, c).replace(/\d(?=\D*$)/, ''); v = a + v.slice(c); c = a.length; } // 쉼표를 지우면 그 앞 숫자를 지웁니다.
       tail.current = nums(v.slice(c)); again((n) => n + 1); onValue(v);
     } });
+  };
+
+  /** 문자 여러 건: 확인 목록 */
+  const Batch = ({ rows, cats, onRows, onSave, onClose }) => {
+    const on = rows.filter((r) => r.on), set = (id, v) => onRows(rows.map((r) => (r.id === id ? { ...r, ...v } : r))), toggle = (r) => set(r.id, { on: !r.on });
+    const add = on.filter((r) => !r.remove), del = on.filter((r) => r.remove), spend = add.filter((r) => r.entry.type !== 'income').reduce((a, r) => a + r.entry.amount, 0);
+    return h('div', { id: 'sms-batch', className: 'space-y-2.5' },
+      h('div', { key: 'h', className: 'flex items-center justify-between gap-2' }, z.jsx('p', { className: 'text-sm font-bold theme-text-primary', children: `문자 ${rows.length}건을 찾았어요` }, 't'), z.jsx('button', { id: 'btn-batch-close', type: 'button', onClick: onClose, className: `${small}theme-muted border-transparent`, children: '다시 입력' }, 'c')),
+      z.jsx('p', { className: 'text-xs theme-text-muted', children: '저장할 내역만 선택해 주세요. 날짜와 금액을 꼭 확인해 주세요.' }, 'g'),
+      z.jsx('div', { className: 'space-y-2', children: rows.map((r) => {
+        const e = r.entry, no = !!r.no;
+        return h('div', { key: r.id, 'data-row': r.id, className: `rounded-2xl border p-3 text-xs space-y-1.5 ${r.on ? 'theme-card' : 'theme-subtle'}` },
+          no ? h('div', { key: 'n', className: 'space-y-1' }, z.jsx('p', { className: 'theme-text-muted truncate', children: r.raw.replace(SENT, '').replace(/\s+/g, ' ').trim().slice(0, 60) }, 'r'), z.jsx('p', { className: 'font-bold pb-warn', children: r.no }, 'w'))
+            : h('label', { key: 'l', className: 'flex items-center gap-2.5' }, z.jsx('input', { type: 'checkbox', 'data-check': r.id, checked: r.on, onChange: () => toggle(r), 'aria-label': `${e.merchant} 저장`, className: 'w-5 h-5 shrink-0', style: { accentColor: 'var(--accent)' } }, 'c'),
+              h('div', { key: 'm', className: 'min-w-0 flex-1' }, z.jsx('p', { className: 'font-bold theme-text-primary truncate', children: e.merchant }, 'n'), z.jsx('p', { className: 'theme-text-muted', children: `${dayLabel(e.date)}${e.paymentMethod ? ` · ${e.paymentMethod}` : ''}` }, 'd')),
+              z.jsx('span', { className: `font-extrabold num-tabular shrink-0 ${e.type === 'income' ? 'text-emerald-600' : 'theme-text-primary'}`, children: `${e.type === 'income' ? '+' : ''}${won(e.amount)}` }, 'a')),
+          !no && r.note && z.jsx('p', { className: 'font-semibold pb-warn', children: r.note }, 'o'),
+          !no && r.on && !r.remove && z.jsx('select', { 'data-cat': r.id, value: e.category, 'aria-label': `${e.merchant} 분류`, onChange: (ev) => set(r.id, { entry: { ...e, category: ev.target.value } }), className: 'w-full py-2 px-3 rounded-xl border theme-input text-xs font-semibold', children: [...new Set([e.category, ...cats.filter((c) => c.kind === 'both' || (c.kind === 'income') === (e.type === 'income')).map((c) => c.name)])].map((n) => z.jsx('option', { value: n, children: n }, n)) }, 's'));
+      }) }, 'b'),
+      z.jsx('button', { id: 'btn-batch-save', type: 'button', disabled: !on.length, onClick: () => onSave(add.map((r) => r.entry), del.map((r) => r.remove)), className: 'w-full py-3.5 rounded-2xl theme-accent-btn text-sm font-bold', children: !on.length ? '저장할 내역을 선택해 주세요' : `${add.length ? `${add.length}건 저장${spend ? ` · 지출 ${won(spend)}` : ''}` : ''}${add.length && del.length ? ' · ' : ''}${del.length ? `취소된 내역 ${del.length}건 삭제` : ''}` }, 'v'));
+  };
+
+  /** 홈 맨 위: 오늘 쓸 수 있는 돈 */
+  const Today = ({ month, week, day }) => {
+    const c = todayCan({ month, week, day }); if (!c) return null;
+    return h('section', { id: 'today-can-card', className: 'rounded-3xl theme-accent-soft border p-5 shadow-sm' }, z.jsx('p', { className: 'text-xs font-bold', children: '오늘 쓸 수 있는 돈' }, 't'),
+      z.jsx('p', { id: 'today-can', className: `mt-0.5 font-extrabold num-tabular tracking-tight ${c.over ? 'text-rose-500' : 'theme-text-primary'}`, style: { fontSize: 40, lineHeight: 1.15, ...shrink(won(c.can), 40, room(1, 80)) }, children: won(c.can) }, 'v'),
+      z.jsx('p', { id: 'today-can-why', className: 'mt-1 text-xs font-semibold theme-text-secondary', children: c.over ? `${c.by} 예산을 ${won(c.over)} 초과했어요` : c.can ? c.by === '오늘' ? '오늘 예산에서 남은 금액이에요' : `${c.by} 예산이 이만큼 남아 있어요` : `${c.by} 예산을 모두 썼어요` }, 'w'));
+  };
+
+  /** 짠이의 한마디. 홈과 분석 화면에서 함께 씁니다. */
+  const Say = ({ id, v }) => {
+    const [, again] = x.useState(0), r = coachSay(v), p = 'text-[13px] leading-relaxed font-medium ';
+    return h('div', { className: 'space-y-1.5', 'data-situation': r.situation }, z.jsx('p', { id, className: `${p}theme-text-primary`, children: r.text }, 't'),
+      r.find && z.jsx('p', { 'data-find': r.kind, className: `${p}theme-text-secondary`, children: r.find }, 'f'), r.nag && z.jsx('p', { 'data-nag': 1, className: `${p}theme-text-secondary`, children: r.nag }, 'n'),
+      r.hint && z.jsx('p', { 'data-hint': 1, className: 'text-xs theme-text-muted', children: r.hint }, 'h'),
+      z.jsx('button', { type: 'button', 'data-next': 1, onClick: () => { nextLine(); again((n) => n + 1); }, className: 'text-xs font-bold theme-accent-text py-1', children: '💬 다른 한마디' }, 'b'));
+  };
+  /** 분석 화면: 기록에서 찾은 것과 생활 절약 요령 */
+  const Insights = ({ v }) => {
+    const [n, set] = x.useState(0), list = coachInsights(v), t = (id, s) => z.jsx('h2', { className: 'text-sm font-bold theme-text-primary', children: s }, id);
+    return h('section', { id: 'coach-insights', className: 'rounded-3xl theme-card p-5 shadow-sm space-y-3' }, t('a', `🔍 ${coachName()}의 기록 분석`),
+      list.length ? z.jsx('div', { className: 'space-y-2', children: list.map((f) => z.jsx('p', { 'data-find': f.kind, className: 'text-xs leading-relaxed theme-text-secondary rounded-2xl theme-subtle border p-3', children: f.text }, f.kind)) }, 'l') : z.jsx('p', { className: 'text-xs theme-text-muted', children: '기록이 더 쌓이면 요일별 지출, 자주 쓰는 곳, 구독을 찾아 알려 드려요.' }, 'e'),
+      h('div', { key: 't', className: 'pt-3 border-t border-[var(--card-border)] space-y-2' }, t('h', '💡 생활 절약 요령'), z.jsx('p', { id: 'coach-tip', className: 'text-xs leading-relaxed theme-text-secondary', children: coachTip(n, v.today, v.persona, v.custom) }, 'p'), z.jsx('button', { id: 'btn-next-tip', type: 'button', onClick: () => set(n + 1), className: 'text-xs font-bold theme-accent-text py-1', children: '다른 요령 보기' }, 'b')));
+  };
+  /** 설정 > 도우미: 이름 · 존댓말/반말 · 잔소리 세기 · 예시 한 줄 */
+  const Coach = ({ value, persona, custom, onChange }) => {
+    const c = readCoach(value), [name, setName] = x.useState(c.name), row = (id, label, list, now, k) => h('div', { key: id }, z.jsx('h3', { className: 'text-xs font-bold theme-text-primary mb-2', children: label }, 't'),
+      z.jsx('div', { className: `grid gap-2 ${list.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`, children: list.map(([v, l]) => z.jsx('button', { id: `${id}-${v}`, type: 'button', 'aria-pressed': now === v, onClick: () => onChange({ ...c, [k]: v }), className: `py-2.5 rounded-2xl border text-xs font-bold ${now === v ? 'theme-accent-soft border-[var(--accent)]' : 'theme-subtle theme-text-primary'}`, children: l }, v)) }, 'g'));
+    x.useEffect(() => { setName((n) => (readCoach({ name: n }).name === c.name ? n : c.name)); }, [c.name]);
+    return h('div', { id: 'coach-settings', className: 'space-y-4' },
+      h('div', { key: 'n' }, z.jsx('label', { htmlFor: 'input-coach-name', className: 'text-xs font-bold theme-text-primary block mb-2', children: '도우미 이름 (10자까지)' }, 'l'),
+        z.jsx('input', { id: 'input-coach-name', type: 'text', maxLength: 10, autoComplete: 'off', enterKeyHint: 'done', placeholder: COACH_NAME, value: name, onChange: (e) => { setName(e.target.value); onChange({ ...c, name: e.target.value }); }, onBlur: () => setName(c.name), onKeyDown: (e) => { if (e.key === 'Enter' && e.keyCode !== 229) e.target.blur(); }, className: 'w-full py-2.5 px-3.5 rounded-2xl border theme-input outline-none text-sm font-bold' }, 'i')),
+      row('coach-speech', '말투', [['yo', '존댓말'], ['ban', '반말']], c.speech, 'speech'), row('coach-nag', '잔소리 세기', [[1, '약하게'], [2, '보통'], [3, '세게']], c.nag, 'nag'),
+      h('div', { key: 'p', className: 'rounded-2xl theme-accent-soft border p-3' }, z.jsx('p', { className: 'text-[11px] font-bold mb-1', children: `예시 · ${c.name.trim()}` }, 'l'), z.jsx('p', { id: 'coach-preview', className: 'text-xs leading-relaxed font-medium', children: coachPreview(persona, custom) }, 't')));
   };
 
   /** 설정 > 화면: 글자 크기 */
@@ -1188,7 +1267,7 @@ export function ui(z, x) {
     z.jsx('p', { className: 'text-xs font-bold leading-relaxed', children: inApp() ? '여기서는 설치할 수 없어요. 공유 버튼이나 메뉴에서 Safari(사파리)로 열어 주세요.' : list.length ? '이대로 사용하면 기록이 지워질 수 있어요. 먼저 [백업]을 하고 앱으로 설치해 주세요.' : '기록하기 전에 앱으로 먼저 설치해 주세요. 여기서 입력한 기록은 설치한 앱으로 옮겨지지 않아요.' }, 't'),
     !inApp() && z.jsx('button', { id: 'btn-install-first', type: 'button', onClick: onInstall, className: 'shrink-0 py-2 px-3 rounded-xl theme-accent-btn text-xs font-bold', children: '설치 방법' }, 'b'));
 
-  const HELP = [['➕', '지출·수입 기록', '아래 ＋를 누르고 금액만 입력하면 돼요. 사용처를 적으면 분류는 자동으로 선택돼요.'], ['📷', '자동 입력', '영수증 사진이나 카드 결제 문자를 넣으면 자동으로 입력돼요. "어제 점심 9천원"처럼 짧게 적으셔도 돼요. 저장하기 전에 금액을 꼭 확인해 주세요.'], ['🔎', '큰 글자', '오른쪽 위 톱니바퀴 → [화면]에서 글자를 크게 바꿀 수 있어요.'], ['🎯', '예산', '한 달 동안 쓸 금액을 미리 정해 두는 기능이에요. 설정하면 하루에 얼마까지 쓰면 되는지 알려 드려요.'],
+  const HELP = [['➕', '지출·수입 기록', '아래 ＋를 누르고 금액만 입력하면 돼요. 사용처를 적으면 분류는 자동으로 선택돼요.'], ['📷', '자동 입력', '영수증 사진이나 카드 결제 문자를 넣으면 자동으로 입력돼요. "어제 점심 9천원"처럼 짧게 적으셔도 돼요. 문자를 여러 건 한꺼번에 붙여넣어도 돼요. 저장하기 전에 금액을 꼭 확인해 주세요.'], ['🧮', '금액 계산', '금액 칸에 12000+3500처럼 적거나 [＋ 더하기] [－ 빼기]를 누르면 계산해서 저장해요.'], ['💬', '소비 도우미', '오른쪽 위 톱니바퀴 → [말투]에서 도우미의 이름, 성격, 존댓말·반말, 잔소리 세기를 바꿀 수 있어요.'], ['🔎', '큰 글자', '오른쪽 위 톱니바퀴 → [화면]에서 글자를 크게 바꿀 수 있어요.'], ['🎯', '예산', '한 달 동안 쓸 금액을 미리 정해 두는 기능이에요. 설정하면 하루에 얼마까지 쓰면 되는지 알려 드려요.'],
     ['📅', '날짜별 확인', '[내역]의 달력에서 날짜를 누르면 그날의 지출을 한눈에 볼 수 있어요.'], ['💰', '예산 기간', '[예산 설정]에서 급여일을 고르면 그날부터 새 예산이 시작돼요. 급여일을 바꿔도 지난 기간은 그대로이고, 기간마다 날짜를 따로 바꿀 수도 있어요.'], ['🔄', '자동 업데이트', '인터넷에 연결되면 새 버전과 공휴일을 자동으로 확인해요. 인터넷이 없어도 그대로 사용할 수 있어요.'], ['✏️', '수정·삭제', '내역을 누르면 수정하거나 삭제할 수 있어요.'], ['🔁', '매달 반복되는 항목', "월세·월급·구독료처럼 매달 있는 항목은 '매달 반복'을 켜 두면 날짜가 됐을 때 알려 드려요."], ['☁️', '백업', '기록의 복사본을 따로 저장해 두는 기능이에요. 기록은 이 휴대폰에만 있어서 휴대폰을 잃어버리면 백업이 있어야 복구할 수 있어요. 한 달에 한 번은 해 주세요.']];
   const Help = () => {
     const [on, set] = x.useState(false), close = () => set(false);
@@ -1200,7 +1279,7 @@ export function ui(z, x) {
   };
 
   /** '내 맘대로' 말투: 적지 않고 눌러서 고릅니다. */
-  const Voice = ({ value, onPick }) => z.jsx('div', { id: 'voice-picks', className: 'flex items-center gap-1.5 mb-2', children: [['🐱 고양이', '고양이 말투', CAT], ['👑 사극', '사극 말투', KING]].map(([t, v, r]) => z.jsx('button', { type: 'button', 'aria-pressed': r.test(value), onClick: () => onPick(v), className: `px-3 py-1.5 rounded-full border text-xs font-bold ${r.test(value) ? 'theme-accent-btn border-transparent' : 'theme-subtle theme-text-secondary'}`, children: t }, v)) });
+  const Voice = ({ value, onPick }) => z.jsx('div', { id: 'voice-picks', className: 'flex items-center gap-1.5 mb-2 flex-wrap', children: VOICES.map(([t, v, r]) => z.jsx('button', { type: 'button', 'aria-pressed': r.test(value), onClick: () => onPick(v), className: `px-3 py-1.5 rounded-full border text-xs font-bold ${r.test(value) ? 'theme-accent-btn border-transparent' : 'theme-subtle theme-text-secondary'}`, children: t }, v)) });
   /** 예산 설정 > 예산 기간: 급여일 규칙 + 이번 기간만 직접 정하기 */
   const Period = ({ value: v, today, onChange }) => {
     const t = key(today), at = v.at || t, past = at < t, plan = finalPlan(v, today), now = period(dayAt(at), plan), err = planError(v, today), from = v.edit ? v.edit.from : now.startKey, to = v.edit ? v.edit.to : now.endKey;
@@ -1252,5 +1331,5 @@ export function ui(z, x) {
       a.shops.length > 0 && box('t', '많이 쓴 곳', a.shops.map((v) => row(v.name, `${v.name} · ${v.count}건`, won(v.sum)))));
   };
   const More = ({ left, onMore }) => h('button', { id: 'btn-history-more', type: 'button', onClick: onMore, className: 'w-full py-3 rounded-2xl theme-muted text-xs font-bold hover:opacity-85' }, `더 보기 (${left}일 치)`);
-  return { Period, Voice, More, Frequent, MonthlyToggle, MonthlyCard, Calendar, Stats, Day, Money, Scan, Toast, Install, Help, BigText };
+  return { Period, Voice, More, Frequent, MonthlyToggle, MonthlyCard, Calendar, Stats, Day, Money, Scan, Toast, Install, Help, BigText, Batch, Today, Say, Insights, Coach };
 }
